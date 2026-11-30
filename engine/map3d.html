@@ -1,0 +1,1198 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__MAP3D_TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+/* map3d engine: a full-bleed WebXR canvas, a slim overlay bar on top, a detail drawer at the bottom.
+   Data is embedded as JSON (see references/data-format.md in the map3d skill). Single dark look. */
+:root {
+  --bg: #0a0907; --surface: #16130b; --line: #3a3220; --fg: #ece6d4; --muted: #a39b86; --gold: #f2b705;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); overflow: hidden; }
+#scene { position: fixed; inset: 0; }
+#scene canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.bar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 12px); padding-bottom: 12px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: linear-gradient(var(--bg), rgba(10, 9, 7, 0)); pointer-events: none;
+}
+.bar > * { pointer-events: auto; }
+h1 { margin: 0; font: 700 1.15rem/1.2 var(--display); letter-spacing: 0.02em; }
+h1 small { display: block; font: 400 0.75rem/1.3 var(--body); color: var(--muted); letter-spacing: 0; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
+.crumbs button { background: none; border: none; color: var(--gold); font: inherit; cursor: pointer; padding: 2px 4px; }
+.crumbs li:last-child button { color: var(--fg); cursor: default; }
+.crumbs li + li::before { content: "›"; color: var(--muted); margin-right: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line);
+  font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg); background: var(--surface); }
+.chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+#vr { margin-left: auto; font: 700 0.85rem var(--display); letter-spacing: 0.06em; text-transform: uppercase;
+  padding: 9px 16px; border-radius: 6px; border: 1px solid var(--gold); background: var(--gold); color: var(--bg); cursor: pointer; }
+#vr:disabled { background: transparent; color: var(--muted); border-color: var(--line); cursor: default; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+.drawer {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
+  padding-top: 14px; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  background: rgba(22, 19, 11, 0.94); border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px;
+}
+.drawer[hidden] { display: none; }
+.drawer h2 { margin: 0; font: 700 1rem/1.3 var(--display); text-wrap: balance; overflow-wrap: anywhere; }
+.drawer p { margin: 0; color: var(--muted); font-size: 0.85rem; line-height: 1.45; max-width: 70ch; overflow-wrap: anywhere; white-space: pre-wrap; }
+.drawer .meta { grid-column: 1 / -1; font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.drawer .actions { grid-row: 1 / span 2; grid-column: 2; display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.drawer .actions button, .drawer .actions a { background: none; border: 1px solid var(--line); color: var(--fg); border-radius: 6px;
+  padding: 5px 10px; cursor: pointer; font: 0.8rem var(--body); text-align: center; text-decoration: none; }
+.drawer .actions #d-open { border-color: var(--gold); color: var(--gold); }
+.drawer { max-height: 64vh; }
+.drawer .actions { grid-row: 1; }
+.d-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.d-scroll { overflow: auto; max-height: 42vh; padding-right: 4px; overscroll-behavior: contain; }
+.doc img { display: block; max-width: 100%; max-height: 30vh; border-radius: 6px; margin: 8px 0; background: #221d12; }
+.doc img.full { max-height: none; width: 100%; }
+.doc p { margin: 0 0 10px; color: var(--fg); font-size: 0.88rem; line-height: 1.5; max-width: 75ch; overflow-wrap: anywhere; white-space: pre-wrap; }
+.doc p.detail { color: #c2baa4; }
+.doc p.meta { color: var(--muted); font-size: 0.75rem; }
+.doc h3, .doc h4, .doc h5 { font-family: var(--display); margin: 16px 0 6px; line-height: 1.3; overflow-wrap: anywhere; }
+.doc h3 { font-size: 1.1rem; } .doc h4 { font-size: 1rem; } .doc h5 { font-size: 0.9rem; color: var(--gold); }
+.doc pre { background: #0f0d08; padding: 8px 10px; border-radius: 6px; overflow: auto; font-size: 0.78rem; margin: 0 0 10px; }
+.doc dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 6px 0 10px; font-size: 0.82rem; }
+.doc dt { color: var(--muted); } .doc dd { margin: 0; overflow-wrap: anywhere; }
+.doc hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.pv { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 100%); z-index: 3; background: var(--surface); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+.pv[hidden] { display: none; }
+.pv-head { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-start; justify-content: space-between; border-bottom: 1px solid var(--line);
+  padding: calc(env(safe-area-inset-top, 0px) + 14px) max(16px, env(safe-area-inset-right, 0px)) 10px 16px; }
+.pv-head div:first-child { min-width: 0; flex: 1 1 16rem; }
+.pv-head h2 { margin: 0; font: 700 1.05rem/1.3 var(--display); overflow-wrap: anywhere; }
+.pv-head small { color: var(--muted); font-size: 0.75rem; overflow-wrap: anywhere; }
+.pv-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.drawer .actions button, .drawer .actions a, .pv-actions button, .pv-actions a { background: none; border: 1px solid var(--line); color: var(--fg); border-radius: 6px;
+  padding: 5px 10px; cursor: pointer; font: 0.8rem var(--body); text-align: center; text-decoration: none; }
+.drawer .actions #d-play, .pv-actions #pv-play { border-color: var(--gold); color: var(--gold); }
+.pv-body { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 14px max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 24px) 16px; }
+#note { font-size: 0.75rem; color: var(--muted); max-width: 52ch; white-space: pre-line; }
+#picked { border-color: var(--gold); color: var(--gold); }
+.drawer .actions #d-pick[aria-pressed="true"] { background: var(--gold); color: var(--bg); border-color: var(--gold); }
+.voice { display: flex; gap: 6px; align-items: center; }
+.voice button { background: var(--surface); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 7px 10px; font: 0.8rem var(--body); cursor: pointer; touch-action: none; }
+.voice button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+#talk.on { background: var(--gold); color: var(--bg); }
+#cmdform input { background: var(--surface); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 7px 10px; font: 0.8rem var(--body); width: 14rem; max-width: 50vw; }
+@media (max-width: 640px) { .legend { display: none; } #vr { margin-left: 0; } }
+</style>
+</head>
+<body>
+<div id="scene" aria-label="Trojrozměrná mapa"></div>
+
+<header class="bar">
+  <h1 id="title"><small id="subtitle"></small></h1>
+  <ul class="crumbs" id="crumbs" aria-label="Cesta"></ul>
+  <ul class="legend" id="legend" aria-label="Legenda"></ul>
+  <div class="voice">
+    <button id="voice" type="button" aria-pressed="true" title="Číst výběr nahlas">🔊 Hlas</button>
+    <button id="talk" type="button" hidden title="Drž a mluv (klávesa V)">🎤 Drž a mluv</button>
+    <form id="cmdform" hidden><input id="cmd" type="text" placeholder="Povel: otevři…, najdi…, zpět" aria-label="Povel"></form>
+  </div>
+  <span class="chip" id="picked" hidden title="Vybrané panely; Claude je přečte nástrojem map_selection"></span>
+  <button id="vr" type="button" disabled>Ověřuji VR…</button>
+  <span id="note">Táhni pro rozhlédnutí, kolečkem nebo dvěma prsty přibliž. Klepni na panel pro detail, na vybraný panel se značkou ▸ znovu pro vstup dovnitř. Backspace = zpět, P = poslech, S = vybrat.</span>
+</header>
+
+<section class="drawer" id="drawer" hidden>
+  <div class="d-main">
+    <h2 id="d-title" aria-live="polite"></h2>
+    <span class="meta" id="d-meta"></span>
+    <div class="d-scroll doc" id="d-scroll"></div>
+  </div>
+  <div class="actions">
+    <button id="d-play" type="button" title="Přečíst celý panel nahlas (P)">▶ Poslechnout</button>
+    <button id="d-pick" type="button" title="Přidat do výběru (S)">☆ Vybrat</button>
+    <button id="d-open" type="button" hidden>Otevřít ▸</button>
+    <button id="d-preview" type="button" hidden>🌐 Náhled</button>
+    <a id="d-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Odkaz ↗</a>
+    <button id="d-close" type="button">Zavřít</button>
+  </div>
+</section>
+
+<section class="pv" id="pv" hidden aria-label="Náhled stránky">
+  <div class="pv-head">
+    <div><small id="pv-site"></small><h2 id="pv-title"></h2></div>
+    <div class="pv-actions">
+      <button id="pv-play" type="button">▶ Poslechnout</button>
+      <button id="pv-shot" type="button" hidden>📷 Snímek</button>
+      <a id="pv-link" href="#" target="_blank" rel="noopener noreferrer">Otevřít ↗</a>
+      <button id="pv-close" type="button" aria-label="Zavřít náhled">✕</button>
+    </div>
+  </div>
+  <div class="pv-body doc" id="pv-body"></div>
+</section>
+
+<script id="map3d-data" type="application/json">__MAP3D_DATA__</script>
+<script id="map3d-server" type="application/json">__MAP3D_SERVER__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  // ---------- Data ----------
+  const DATA = JSON.parse(document.getElementById('map3d-data').textContent);
+  const STATUS = DATA.statuses || {}, TAGS = DATA.tags || {};
+  const SRV = (() => { try { return JSON.parse(document.getElementById('map3d-server').textContent); } catch (_) { return null; } })();
+  const PALETTE = ['#f2b705', '#60a5fa', '#a78bfa', '#fb923c', '#4ade80', '#22d3ee', '#f472b6', '#facc15', '#2dd4bf', '#c084fc', '#f87171', '#a3e635'];
+  let uid = 0;
+  (function prep(n) { n._id = n.id != null ? String(n.id) : 'n' + (uid++); (n.children || []).forEach(prep); })(DATA.root);
+  const kids = (n) => n.children || [];
+  const hasKids = (n) => kids(n).length > 0;
+
+  // A view of a node: children that have children become columns (groups), the rest share one column.
+  // Long groups wrap into extra columns; very long ones end in a "+N" panel you can open.
+  const MAX_PER_COL = 7, MAX_GROUPS = 24, MAX_PANELS = 168;
+  function overflowNode(rest, label) {
+    const n = { title: '+' + rest.length + ' ' + label, body: rest.slice(0, 6).map((r) => r.title).join(', ') + (rest.length > 6 ? ', …' : ''), children: rest };
+    n._id = 'n' + (uid++); return n;
+  }
+  function viewGroups(node) {
+    let groups = kids(node).filter(hasKids).map((g) => ({ node: g, title: g.title, color: g.color, items: kids(g) }));
+    const leaves = kids(node).filter((c) => !hasKids(c));
+    if (leaves.length) groups.push({ node: null, title: groups.length ? 'Ostatní' : node.title, items: leaves });
+    if (groups.length > MAX_GROUPS) {
+      const rest = groups.slice(MAX_GROUPS - 1).map((g) => g.node || { title: g.title, children: g.items, _id: 'n' + (uid++) });
+      groups = groups.slice(0, MAX_GROUPS - 1).concat([{ node: null, title: 'Další skupiny', items: rest }]);
+    }
+    const per = Math.max(MAX_PER_COL, Math.floor(MAX_PANELS / groups.length / MAX_PER_COL) * MAX_PER_COL);
+    groups.forEach((g, i) => {
+      g.color = g.color || PALETTE[i % PALETTE.length];
+      if (g.items.length > per) g.items = g.items.slice(0, per - 1).concat([overflowNode(g.items.slice(per - 1), 'dalších')]);
+    });
+    return groups;
+  }
+
+  // ---------- Scene ----------
+  const host = document.getElementById('scene');
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
+  renderer.xr.setFramebufferScaleFactor(1.4);
+  host.appendChild(renderer.domElement);
+  const MAX_ANISO = renderer.capabilities.getMaxAnisotropy();
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color('#0a0907');
+  scene.fog = new THREE.Fog('#0a0907', 6, 16);
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 60);
+  const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
+  const DESK_CAM = new THREE.Vector3(0, 1.45, 0.55);
+  camera.position.copy(DESK_CAM);
+  scene.add(new THREE.HemisphereLight('#fff4d6', '#1a1408', 0.9));
+  const world = new THREE.Group(); scene.add(world);
+  world.add(new THREE.PolarGridHelper(5, 24, 6, 64, 0x3a3220, 0x221d12));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.24, 64), new THREE.MeshBasicMaterial({ color: 0xf2b705, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.002; world.add(ring);
+  let content = new THREE.Group(); world.add(content);
+
+  // ---------- Canvas drawing ----------
+  const W = 640, PAD = 30; let SS = 2;
+  function wrap(ctx, text, max, maxLines) {
+    const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean); const lines = []; let line = '';
+    for (const w of words) {
+      const test = line ? line + ' ' + w : w;
+      if (ctx.measureText(test).width > max && line) { lines.push(line); line = w; } else line = test;
+      if (lines.length >= maxLines) break;
+    }
+    if (line && lines.length < maxLines) lines.push(line);
+    const used = lines.join(' ').length;
+    if (lines.length && used < words.join(' ').length) {
+      let l = lines[lines.length - 1];
+      while (l && ctx.measureText(l + ' …').width > max) l = l.slice(0, -1);
+      lines[lines.length - 1] = l + ' …';
+    }
+    // a single over-long word (file names, URLs): cut it
+    return lines.map((l) => { while (ctx.measureText(l).width > max && l.length > 2) l = l.slice(0, -2) + '…'; return l; });
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  // ---------- Images: thumbnails on panels, pictures in the reader ----------
+  // Served maps load every http(s) or file: image through the server (same origin, so WebGL may use it);
+  // a plain page can only use data: images and http(s) hosts that send CORS headers.
+  function imgSrc(ref, w) {
+    ref = String(ref || '');
+    if (/^data:image\//i.test(ref)) return ref;
+    if (SRV && (/^https?:\/\//i.test(ref) || /^file:\//i.test(ref))) return SRV.base + '/api/img?m=' + encodeURIComponent(SRV.map) + '&w=' + w + '&u=' + encodeURIComponent(ref);
+    return /^https?:\/\//i.test(ref) ? ref : null;
+  }
+  const IMGS = new Map();
+  function imageEntry(src, onReady) {
+    let e = IMGS.get(src);
+    if (!e) {
+      e = { state: 'loading', img: new Image(), cbs: [] }; IMGS.set(src, e);
+      if (/^https?:/i.test(src)) e.img.crossOrigin = 'anonymous';
+      const done = (st) => () => { e.state = st; e.cbs.splice(0).forEach((f) => { try { f(); } catch (_) {} }); };
+      e.img.onload = done('ok'); e.img.onerror = done('err'); e.img.decoding = 'async'; e.img.src = src;
+    }
+    if (e.state === 'loading' && onReady) e.cbs.push(onReady);
+    return e;
+  }
+  function drawCover(ctx, img, x, y, w, h) {
+    const s = Math.max(w / img.naturalWidth, h / img.naturalHeight), sw = w / s, sh = h / s;
+    ctx.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, x, y, w, h);
+  }
+  function drawContain(ctx, img, x, y, w, h) {
+    const s = Math.min(w / img.naturalWidth, h / img.naturalHeight), dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+  }
+  function drawChips(ctx, chips, x, y, maxX) {
+    ctx.font = '600 22px Inter, sans-serif';
+    for (const ch of chips) {
+      const t = String(ch.text).toUpperCase(); const w = ctx.measureText(t).width + 36;
+      if (x + w > maxX) break;
+      roundRect(ctx, x, y, w, 40, 20);
+      if (ch.filled) { ctx.fillStyle = ch.color; ctx.fill(); }
+      ctx.strokeStyle = ch.color; ctx.lineWidth = 2; if (ch.dashed) ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = ch.filled ? '#0a0907' : ch.color; ctx.fillText(t, x + 18, y + 28);
+      x += w + 10;
+    }
+  }
+  const BANNER = 190;
+  const SEL = new Set(); // panels picked with ★ (stored by the server per map; map_selection reads them)
+  function chipsFor(node) {
+    const out = []; const st = STATUS[node.status]; const tg = TAGS[node.tag];
+    if (SEL.has(node._id)) out.push({ text: '★ vybráno', color: '#f2b705', filled: true });
+    if (st) out.push({ text: st.label, color: st.color, filled: !st.dashed, dashed: !!st.dashed });
+    if (tg) out.push({ text: tg.label, color: tg.color });
+    if (hasKids(node)) out.push({ text: '▸ ' + kids(node).length, color: '#f2b705' });
+    return out;
+  }
+  function panelCanvas(node, groupColor, highlight) {
+    const c = document.createElement('canvas'); const ctx = c.getContext('2d');
+    ctx.font = '700 38px "Space Grotesk", sans-serif'; const tl = wrap(ctx, node.title, W - 2 * PAD, 3);
+    ctx.font = '400 28px Inter, sans-serif'; const bl = node.body ? wrap(ctx, node.body, W - 2 * PAD, 5) : [];
+    ctx.font = '400 22px Inter, sans-serif'; const ml = node.meta ? wrap(ctx, node.meta, W - 2 * PAD, 2) : [];
+    const chips = chipsFor(node);
+    const src = node.image ? imgSrc(node.image, 640) : null; const bh = src ? BANNER + 16 : 0;
+    const H = PAD + bh + (chips.length ? 54 : 0) + tl.length * 44 + (bl.length ? 10 + bl.length * 37 : 0) + (ml.length ? 8 + ml.length * 29 : 0) + PAD - 8;
+    c.width = W * SS; c.height = H * SS; ctx.scale(SS, SS); c.logicalH = H;
+    const st = STATUS[node.status]; const dashed = st && st.dashed;
+    roundRect(ctx, 4, 4, W - 8, H - 8, 22);
+    ctx.fillStyle = highlight ? '#2a2414' : '#16130b'; ctx.fill();
+    ctx.lineWidth = highlight ? 8 : 4; ctx.strokeStyle = groupColor;
+    if (dashed) ctx.setLineDash([18, 12]); ctx.stroke(); ctx.setLineDash([]);
+    if (src) {
+      const e = imageEntry(src, () => refreshPanel(node._id));
+      ctx.save(); roundRect(ctx, PAD, PAD, W - 2 * PAD, BANNER, 14); ctx.clip();
+      ctx.fillStyle = '#221d12'; ctx.fillRect(PAD, PAD, W - 2 * PAD, BANNER);
+      if (e.state === 'ok' && e.img.naturalWidth) { try { drawCover(ctx, e.img, PAD, PAD, W - 2 * PAD, BANNER); } catch (_) {} }
+      else { ctx.fillStyle = '#6b6450'; ctx.font = '400 24px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(e.state === 'err' ? 'obrázek nedostupný' : 'načítám obrázek…', W / 2, PAD + BANNER / 2 + 8); ctx.textAlign = 'left'; }
+      ctx.restore();
+    }
+    drawChips(ctx, chips, PAD, PAD + bh, W - PAD);
+    let y = PAD + bh + (chips.length ? 54 : 0) + 32;
+    ctx.fillStyle = '#f4efe0'; ctx.font = '700 38px "Space Grotesk", sans-serif';
+    for (const l of tl) { ctx.fillText(l, PAD, y); y += 44; }
+    if (bl.length) { y += 4; ctx.fillStyle = '#c2baa4'; ctx.font = '400 28px Inter, sans-serif'; for (const l of bl) { ctx.fillText(l, PAD, y); y += 37; } }
+    if (ml.length) { y += 2; ctx.fillStyle = '#8f876f'; ctx.font = '400 22px Inter, sans-serif'; for (const l of ml) { ctx.fillText(l, PAD, y); y += 29; } }
+    return c;
+  }
+  function labelCanvas(text, color) {
+    const c = document.createElement('canvas'); c.width = W * SS; c.height = 96 * SS; const ctx = c.getContext('2d'); ctx.scale(SS, SS);
+    ctx.font = '700 44px "Space Grotesk", sans-serif'; ctx.fillStyle = color;
+    const [l] = wrap(ctx, String(text || '').toUpperCase(), W - 16, 1); ctx.fillText(l || '', 8, 62);
+    ctx.fillRect(8, 82, 120, 6); return c;
+  }
+  const HELP = [
+    ['Spoušť', 'vybrat panel'], ['Spoušť znovu na ▸', 'vstoupit dovnitř'], ['Stisk páčky', 'o úroveň zpět'],
+    ['Grip na panelu', 'přenést sloupec'], ['Grip do prázdna', 'chytit celou mapu'], ['Oba gripy', 'zvětšit a otočit mapu'],
+    ['Levá páčka', 'chůze'], ['Pravá páčka ←→', 'otočit se o 30°'], ['Pravá páčka ↑↓', 'přiblížit / oddálit'],
+    ['Páčka na kartě', 'posouvat text'], ['☆ na kartě', 'přidat do výběru'], ['Grip na kartě', 'přenést kartu'],
+    ['A / X', 'poslech / pauza · držet: reset'], ['B / Y', 'ťuk: mapa kolem mě' + (SRV ? ' · držet: mluvit' : '')]
+  ];
+  function helpCanvas() {
+    const H = 70 + HELP.length * 46 + 24; const c = document.createElement('canvas'); c.width = W * 2; c.height = H * 2;
+    const ctx = c.getContext('2d'); ctx.scale(2, 2); c.logicalH = H;
+    roundRect(ctx, 4, 4, W - 8, H - 8, 22); ctx.fillStyle = '#16130be6'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#f2b705'; ctx.stroke();
+    ctx.fillStyle = '#f2b705'; ctx.font = '700 34px "Space Grotesk", sans-serif'; ctx.fillText('OVLÁDÁNÍ', PAD, 52);
+    let y = 104;
+    for (const [k, v] of HELP) { ctx.fillStyle = '#f4efe0'; ctx.font = '600 26px Inter, sans-serif'; ctx.fillText(k, PAD, y); ctx.fillStyle = '#c2baa4'; ctx.font = '400 26px Inter, sans-serif'; ctx.fillText(v, PAD + 280, y); y += 46; }
+    return c;
+  }
+  function texture(canvas) { const t = new THREE.CanvasTexture(canvas); t.encoding = THREE.sRGBEncoding; t.anisotropy = MAX_ANISO; return t; }
+  const aspect = (c) => (c.logicalH || c.height / 2) / W;
+
+  // ---------- Building a view ----------
+  let meshes = [], columns = [], links = [], meshByNode = {};
+  const PANEL_W = 0.6, TOP = 2.05, COL_H = 1.75, COL_STEP = 0.74, LINK_N = 32;
+  function disposeTree(o) {
+    o.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.material) { if (m.material.map) m.material.map.dispose(); m.material.dispose(); } if (m.userData && m.userData.hi) m.userData.hi.dispose(); });
+  }
+  function arc(n) {
+    const L = n * COL_STEP, D150 = THREE.MathUtils.degToRad(150), D300 = THREE.MathUtils.degToRad(300);
+    let r = 1.75, span = L / r;
+    if (span > D150) { r = L / D150; span = D150; if (r > 3.4) { r = 3.4; span = L / r; if (span > D300) { span = D300; r = L / span; } } }
+    return { r, span };
+  }
+  function buildView(node) {
+    disposeTree(content); world.remove(content); content = new THREE.Group(); world.add(content);
+    meshes = []; columns = []; links = []; meshByNode = {}; hovered = null; selected = null;
+    const groups = viewGroups(node); currentGroups = groups;
+    const cols = []; // {group, items, first}
+    for (const g of groups) for (let i = 0; i < g.items.length; i += MAX_PER_COL) cols.push({ g, items: g.items.slice(i, i + MAX_PER_COL), first: i === 0 });
+    const panelCount = cols.reduce((a, c) => a + c.items.length, 0);
+    SS = panelCount > 70 ? 1.25 : 2;
+    const { r, span } = arc(cols.length);
+    cols.forEach((cdef, ci) => {
+      const angle = cols.length === 1 ? 0 : -span / 2 + span * (ci + 0.5) / cols.length;
+      const x = Math.sin(angle) * r, z = -Math.cos(angle) * r;
+      const canvases = cdef.items.map((n) => panelCanvas(n, cdef.g.color, false));
+      const heights = canvases.map((c) => PANEL_W * aspect(c)); const gap = 0.04;
+      const total = heights.reduce((a, b) => a + b, 0) + gap * (cdef.items.length - 1); const scale = Math.min(1, COL_H / total);
+      const col = new THREE.Group(); col.position.set(x, 0, z); content.add(col); col.lookAt(0, 0, 0);
+      col.userData.home = { p: col.position.clone(), q: col.quaternion.clone() }; columns.push(col);
+      if (cdef.first) {
+        const lab = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_W * 96 / 640), new THREE.MeshBasicMaterial({ map: texture(labelCanvas(cdef.g.title, cdef.g.color)), transparent: true }));
+        lab.position.set(0, TOP + 0.12, 0); col.add(lab);
+      }
+      let y = TOP;
+      cdef.items.forEach((n, i) => {
+        const h = heights[i] * scale, w = PANEL_W * scale;
+        const mat = new THREE.MeshBasicMaterial({ map: texture(canvases[i]), transparent: true });
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+        m.position.set(0, y - h / 2, 0);
+        m.userData = { node: n, group: cdef.g, base: mat.map, hi: null };
+        col.add(m); meshes.push(m); meshByNode[n._id] = m; y -= h + gap * scale;
+      });
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(0.28, 40), new THREE.MeshBasicMaterial({ color: cdef.g.color, transparent: true, opacity: 0.16 }));
+      disc.rotation.x = -Math.PI / 2; disc.position.y = 0.003; col.add(disc);
+    });
+    for (const [a, b, kind] of (DATA.links || [])) {
+      const ma = meshByNode[String(a)], mb = meshByNode[String(b)]; if (!ma || !mb || ma === mb) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((LINK_N + 1) * 3), 3));
+      geo.setAttribute('lineDistance', new THREE.BufferAttribute(new Float32Array(LINK_N + 1), 1));
+      const mat = kind === 'dashed'
+        ? new THREE.LineDashedMaterial({ color: 0xf472b6, dashSize: 0.05, gapSize: 0.035, transparent: true, opacity: 0.85 })
+        : new THREE.LineBasicMaterial({ color: 0xcfc7b0, transparent: true, opacity: 0.45 });
+      const line = new THREE.Line(geo, mat); line.frustumCulled = false; content.add(line); links.push({ a: ma, b: mb, line });
+    }
+    linksDirty = true; drawer.hidden = true; vrInfo.visible = false; hideReader();
+    renderChrome(groups, panelCount);
+  }
+
+  const pa = new THREE.Vector3(), pb = new THREE.Vector3(), mid = new THREE.Vector3(), pt = new THREE.Vector3(), prev = new THREE.Vector3();
+  const curve = new THREE.QuadraticBezierCurve3(pa, mid, pb);
+  function updateLinks() {
+    world.updateMatrixWorld(true);
+    for (const L of links) {
+      L.a.getWorldPosition(pa); L.b.getWorldPosition(pb); world.worldToLocal(pa); world.worldToLocal(pb);
+      pa.x *= 0.97; pa.z *= 0.97; pb.x *= 0.97; pb.z *= 0.97;
+      mid.copy(pa).add(pb).multiplyScalar(0.5); mid.x *= 0.62; mid.z *= 0.62; mid.y += 0.22;
+      const pos = L.line.geometry.attributes.position, dist = L.line.geometry.attributes.lineDistance; let acc = 0;
+      for (let i = 0; i <= LINK_N; i++) { curve.getPoint(i / LINK_N, pt); if (i) acc += pt.distanceTo(prev); prev.copy(pt); pos.setXYZ(i, pt.x, pt.y, pt.z); dist.setX(i, acc); }
+      pos.needsUpdate = true; dist.needsUpdate = true;
+    }
+  }
+
+  // ---------- Header: title, breadcrumbs, legend ----------
+  const stack = [DATA.root];
+  function renderChrome(groups, panelCount) {
+    const t = document.getElementById('title'); t.firstChild && t.firstChild.nodeType === 3 ? t.firstChild.textContent = DATA.title || 'Mapa' : t.insertBefore(document.createTextNode(DATA.title || 'Mapa'), t.firstChild);
+    document.getElementById('subtitle').textContent = (DATA.subtitle ? DATA.subtitle + ' · ' : '') + groups.length + ' skupin · ' + panelCount + ' panelů';
+    const crumbs = document.getElementById('crumbs'); crumbs.textContent = '';
+    if (stack.length > 1) stack.forEach((n, i) => {
+      const li = document.createElement('li'); const b = document.createElement('button'); b.type = 'button';
+      b.textContent = i === 0 ? (DATA.root.title || 'Kořen') : n.title; if (i < stack.length - 1) b.addEventListener('click', () => goTo(i)); else b.setAttribute('aria-current', 'page');
+      li.appendChild(b); crumbs.appendChild(li);
+    });
+    const legend = document.getElementById('legend'); legend.textContent = '';
+    const used = new Set(); const usedT = new Set();
+    for (const m of meshes) { used.add(m.userData.node.status); usedT.add(m.userData.node.tag); }
+    const add = (label, style) => { const li = document.createElement('li'); li.className = 'chip'; const i = document.createElement('i'); i.setAttribute('style', style); li.appendChild(i); li.appendChild(document.createTextNode(label)); legend.appendChild(li); };
+    for (const [k, s] of Object.entries(STATUS)) if (used.has(k)) add(s.label, s.dashed ? 'background:transparent;border:1px dashed ' + s.color : 'background:' + s.color);
+    for (const [k, s] of Object.entries(TAGS)) if (usedT.has(k)) add(s.label, 'background:transparent;border:1px solid ' + s.color);
+  }
+  let currentGroups = [];
+  function openNode(n) { if (!n || !hasKids(n)) return; stack.push(n); buildView(n); afterNavigate(); speak(viewSummary()); }
+  function goBack() { if (stack.length > 1) { stack.pop(); buildView(stack[stack.length - 1]); afterNavigate(); speak(viewSummary()); } }
+  function goTo(i) { stack.length = i + 1; buildView(stack[i]); afterNavigate(); speak(viewSummary()); }
+  function afterNavigate() { if (renderer.xr.isPresenting) mapAroundMe(); else { yaw = 0; pitch = -0.08; applyLook(); } }
+
+  // ---------- Selection and detail ----------
+  const drawer = document.getElementById('drawer');
+  const dOpen = document.getElementById('d-open'), dLink = document.getElementById('d-link'), dPlay = document.getElementById('d-play'), dPreview = document.getElementById('d-preview');
+  let hovered = null, selected = null;
+  function setHighlight(mesh, on) {
+    if (!mesh) return; const u = mesh.userData;
+    if (on && !u.hi) u.hi = texture(panelCanvas(u.node, u.group.color, true));
+    mesh.material.map = on ? u.hi : u.base; mesh.material.needsUpdate = true; mesh.scale.setScalar(on ? 1.06 : 1);
+  }
+  function refreshPanel(id) { // an image arrived: redraw that panel if it is in the current view
+    const m = meshByNode[id]; if (!m) return; const u = m.userData; const old = u.base;
+    u.base = texture(panelCanvas(u.node, u.group.color, false));
+    if (u.hi) { u.hi.dispose(); u.hi = null; }
+    const on = m === selected || m === hovered; if (on) u.hi = texture(panelCanvas(u.node, u.group.color, true));
+    m.material.map = on ? u.hi : u.base; m.material.needsUpdate = true; old.dispose();
+  }
+  const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u : null;
+  // A "doc" is what the reader card (VR), the drawer and the page preview show, and what the player reads:
+  // {key, kind: 'node' | 'page' | 'shot', node, group, url?, page?, loading?, error?}
+  let doc = null, nodeDoc = null;
+  function select(mesh, quiet, ctrl) {
+    if (mesh && mesh === selected && hasKids(mesh.userData.node)) { openNode(mesh.userData.node); return; }
+    if (selected && selected !== hovered) setHighlight(selected, false);
+    selected = mesh;
+    if (!mesh) { drawer.hidden = true; vrInfo.visible = false; hideReader(); closeOverlay(); nodeDoc = doc = null; if (player.state !== 'idle') stopSpeech(); return; }
+    setHighlight(mesh, true);
+    const { node, group } = mesh.userData;
+    nodeDoc = { key: node._id, kind: 'node', node, group };
+    const src = ctrl && ctrl.userData.source;
+    closeOverlay(); fillDrawer(nodeDoc); showDoc(nodeDoc, src ? (src.handedness === 'left' ? -1 : 1) : 1);
+    if (!quiet) speak(summary(node));
+  }
+  function nodeBlocks(node, group) {
+    const b = [{ kind: 'chips', chips: chipsFor(node) }, { kind: 'text', style: 'h1', text: node.title, after: 6 }];
+    const where = stack.slice(1).map((n) => n.title).concat(group && group.node !== node ? [group.title] : []).filter(Boolean).join(' › ');
+    if (where) b.push({ kind: 'text', style: 'meta', text: where, crumbs: true });
+    const ref = node.image ? imgSrc(node.image, 1024) : null; if (ref) b.push({ kind: 'image', ref, maxH: 470 });
+    if (node.body) b.push({ kind: 'text', style: 'body', text: node.body });
+    if (Array.isArray(node.fields) && node.fields.length) b.push({ kind: 'fields', rows: node.fields });
+    if (node.detail) {
+      b.push({ kind: 'rule' });
+      for (const para of String(node.detail).split(/\n\s*\n/)) {
+        const h = /^#{1,3}\s+/.exec(para);
+        b.push(h ? { kind: 'text', style: 'h3', text: para.slice(h[0].length) } : { kind: 'text', style: 'detail', text: para });
+      }
+    }
+    if (hasKids(node)) { const k = kids(node); b.push({ kind: 'text', style: 'meta', text: '▸ ' + k.length + ' položek: ' + k.slice(0, 14).map((c) => c.title).join(', ') + (k.length > 14 ? ', …' : '') }); }
+    if (node.meta) b.push({ kind: 'text', style: 'meta', text: node.meta, isMeta: true });
+    if (safeUrl(node.url)) b.push({ kind: 'text', style: 'meta', text: node.url, color: '#f2b705', isUrl: true });
+    return b;
+  }
+  const shotSrc = (url) => SRV.base + '/api/shot?m=' + encodeURIComponent(SRV.map) + '&u=' + encodeURIComponent(url);
+  function docBlocks(d) {
+    if (d.kind === 'node') return nodeBlocks(d.node, d.group);
+    const b = [{ kind: 'text', style: 'meta', text: (d.page && d.page.site) || d.url, isSite: true, after: 4 }];
+    if (d.loading) return b.concat([{ kind: 'text', style: 'h1', text: 'Načítám náhled…' }, { kind: 'text', style: 'detail', text: d.url }]);
+    if (d.error) return b.concat([{ kind: 'text', style: 'h1', text: 'Náhled se nepodařil' }, { kind: 'text', style: 'detail', text: d.error }, { kind: 'text', style: 'meta', text: d.url }]);
+    const p = d.page; b.push({ kind: 'text', style: 'h1', text: p.title || d.url });
+    if (d.kind === 'shot') { b.push({ kind: 'image', ref: shotSrc(d.url), full: true, wait: 'Pořizuji snímek stránky, může to trvat až 20 s…' }); return b; }
+    const im = p.image ? imgSrc(p.image, 1024) : null; if (im) b.push({ kind: 'image', ref: im, maxH: 420 });
+    if (p.description) b.push({ kind: 'text', style: 'detail', text: p.description });
+    if ((p.blocks || []).length) b.push({ kind: 'rule' });
+    for (const x of p.blocks || []) b.push({ kind: 'text', style: x.pre ? 'pre' : ['body', 'h2', 'h2', 'h3'][x.h] || 'body', text: x.t });
+    if (!(p.blocks || []).length && !p.description) b.push({ kind: 'text', style: 'detail', text: 'Stránka nemá čitelný text.' + (p.shot ? ' Zkus snímek.' : '') });
+    return b;
+  }
+  const docColor = (d) => (d.group && d.group.color) || '#f2b705';
+  function sentences(parts) { return parts.map((x) => String(x || '').trim()).filter(Boolean).map((x) => /[.!?…:]$/.test(x) ? x : x + '.').join(' '); }
+  function docSpeech(d) {
+    if (d.kind === 'node') {
+      const n = d.node; const parts = [n.title, STATUS[n.status] && STATUS[n.status].label, TAGS[n.tag] && TAGS[n.tag].label, n.body];
+      for (const [k, v] of Array.isArray(n.fields) ? n.fields : []) if (!/^(cesta|path)$/i.test(k)) parts.push(k + ': ' + v);
+      if (n.detail) parts.push(String(n.detail).replace(/^#{1,3}\s+/gm, ''));
+      if (hasKids(n)) parts.push('Obsahuje ' + kids(n).length + ' položek: ' + kids(n).slice(0, 10).map((c) => c.title).join(', '));
+      return sentences(parts);
+    }
+    const p = d.page; if (!p) return '';
+    return sentences([p.title, p.description].concat((p.blocks || []).filter((x) => !x.pre).map((x) => x.t.replace(/^• /, ''))));
+  }
+
+  // ---------- Desktop: the drawer and the page preview, rendered from the same blocks ----------
+  function renderBlocksHtml(blocks, el) {
+    el.textContent = '';
+    for (const b of blocks) {
+      let n;
+      if (b.kind === 'image') {
+        if (b.wait) { const w = document.createElement('p'); w.className = 'meta'; w.textContent = b.wait; el.appendChild(w); }
+        n = document.createElement('img'); n.alt = ''; n.decoding = 'async'; n.src = b.ref; if (b.full) n.className = 'full';
+        const waitEl = b.wait ? el.lastChild : null;
+        n.onload = () => { if (waitEl) waitEl.remove(); }; n.onerror = () => { if (waitEl) waitEl.textContent = 'Obrázek se nepodařilo načíst.'; n.remove(); };
+      } else if (b.kind === 'fields') {
+        n = document.createElement('dl');
+        for (const [k, v] of b.rows) { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; n.append(dt, dd); }
+      } else if (b.kind === 'rule') n = document.createElement('hr');
+      else if (b.kind === 'text') {
+        const tag = { h1: 'h3', h2: 'h4', h3: 'h5', pre: 'pre' }[b.style] || 'p'; n = document.createElement(tag); n.textContent = b.text;
+        if (tag === 'p' && b.style !== 'body') n.className = b.style;
+      } else continue;
+      el.appendChild(n);
+    }
+  }
+  const dScroll = document.getElementById('d-scroll'), dPick = document.getElementById('d-pick'), pickedEl = document.getElementById('picked');
+  function selectionUi(changed) {
+    pickedEl.hidden = !SEL.size; pickedEl.textContent = '★ ' + SEL.size + ' vybráno';
+    for (const id of changed || []) refreshPanel(id);
+    if (nodeDoc) { fillDrawer(nodeDoc); if (reader.visible && doc === nodeDoc) { drawBar(); relayoutReader(); } }
+  }
+  function setSelection(ids) { const before = new Set(SEL); SEL.clear(); ids.forEach((i) => SEL.add(String(i))); selectionUi([...new Set([...before, ...SEL])]); }
+  async function togglePick(node) {
+    if (!node) return; const id = node._id, on = !SEL.has(id);
+    if (on) SEL.add(id); else SEL.delete(id); selectionUi([id]);
+    speak(on ? 'Přidáno do výběru, vybráno ' + SEL.size + '.' : 'Odebráno z výběru.', true);
+    if (!SRV) return;
+    try {
+      const r = await fetch(SRV.base + '/api/selection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ map: SRV.map, id, on }) });
+      if (r.ok) setSelection((await r.json()).ids || []);
+    } catch (_) {}
+  }
+  function fillDrawer(d) {
+    const { node, group } = d;
+    document.getElementById('d-title').textContent = node.title;
+    document.getElementById('d-meta').textContent = [group.title, STATUS[node.status] && STATUS[node.status].label, TAGS[node.tag] && TAGS[node.tag].label, node.meta].filter(Boolean).join(' · ');
+    renderBlocksHtml(docBlocks(d).filter((b) => b.kind !== 'chips' && b.style !== 'h1' && !b.crumbs && !b.isMeta && !b.isUrl), dScroll);
+    dScroll.scrollTop = 0;
+    dOpen.hidden = !hasKids(node); dOpen.textContent = 'Otevřít ▸ ' + kids(node).length;
+    const u = safeUrl(node.url); dLink.hidden = !u; if (u) dLink.href = u;
+    dPreview.hidden = !(SRV && u);
+    const on = SEL.has(node._id); dPick.textContent = on ? '★ Vybráno' : '☆ Vybrat'; dPick.setAttribute('aria-pressed', String(on));
+    drawer.hidden = false;
+  }
+  const pv = document.getElementById('pv'), pvBody = document.getElementById('pv-body'), pvPlay = document.getElementById('pv-play'), pvShot = document.getElementById('pv-shot');
+  function renderOverlay(d) {
+    pv.hidden = false;
+    document.getElementById('pv-title').textContent = d.page ? d.page.title || d.url : d.loading ? 'Načítám náhled…' : 'Náhled se nepodařil';
+    document.getElementById('pv-site').textContent = (d.page && d.page.site) || d.url;
+    document.getElementById('pv-link').href = d.url;
+    pvShot.hidden = !(d.page && d.page.shot); pvShot.textContent = d.kind === 'shot' ? '📝 Text' : '📷 Snímek';
+    renderBlocksHtml(docBlocks(d).filter((b) => b.style !== 'h1' && !b.isSite), pvBody); pvBody.scrollTop = 0;
+  }
+  function closeOverlay() { if (pv.hidden) return; pv.hidden = true; if (doc && doc.kind !== 'node') { if (player.key === doc.key) stopSpeech(); doc = nodeDoc; } }
+  const PREV = new Map();
+  function loadPreview(url) {
+    if (!PREV.has(url)) {
+      const pr = fetch(SRV.base + '/api/preview?m=' + encodeURIComponent(SRV.map) + '&u=' + encodeURIComponent(url))
+        .then(async (r) => { const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status)); return j; });
+      pr.catch(() => PREV.delete(url)); PREV.set(url, pr);
+    }
+    return PREV.get(url);
+  }
+  function openPreview(node, group) {
+    const url = safeUrl(node && node.url); if (!SRV || !url) return;
+    const d = { key: 'page:' + url, kind: 'page', node, group, url, page: null, loading: true };
+    const show = () => { if (renderer.xr.isPresenting) showDoc(d); else if (doc === d) renderOverlay(d); };
+    doc = d; show();
+    loadPreview(url).then((p) => { d.page = p; d.loading = false; if (doc === d) show(); })
+      .catch((e) => { d.error = e.message; d.loading = false; if (doc === d) show(); });
+  }
+  function toggleShot() { if (!doc || doc.kind === 'node' || !doc.page) return; doc.kind = doc.kind === 'shot' ? 'page' : 'shot'; if (renderer.xr.isPresenting) showDoc(doc); else renderOverlay(doc); }
+  document.getElementById('d-close').addEventListener('click', () => select(null));
+  dOpen.addEventListener('click', () => selected && openNode(selected.userData.node));
+  dPlay.addEventListener('click', () => togglePlay(nodeDoc));
+  dPick.addEventListener('click', () => nodeDoc && togglePick(nodeDoc.node));
+  dPreview.addEventListener('click', () => nodeDoc && openPreview(nodeDoc.node, nodeDoc.group));
+  pvPlay.addEventListener('click', () => doc && doc.kind !== 'node' && togglePlay(doc));
+  pvShot.addEventListener('click', toggleShot);
+  document.getElementById('pv-close').addEventListener('click', closeOverlay);
+  window.addEventListener('keydown', (e) => {
+    const typing = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+    if (e.key === 'Backspace' && !typing) { e.preventDefault(); goBack(); }
+    if (e.key === 'Escape') { if (!pv.hidden) closeOverlay(); else select(null); }
+    if (e.key === 'Enter' && selected && !typing) openNode(selected.userData.node);
+    if ((e.key === 's' || e.key === 'S') && !typing && !e.repeat && nodeDoc) togglePick(nodeDoc.node);
+    if ((e.key === 'p' || e.key === 'P') && !typing && !e.repeat) togglePlay(!pv.hidden && doc && doc.kind !== 'node' ? doc : nodeDoc);
+  });
+
+  const tmpM = new THREE.Matrix4();
+  const vrInfo = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.3), new THREE.MeshBasicMaterial({ transparent: true }));
+  vrInfo.visible = false; scene.add(vrInfo);
+  const head = new THREE.Vector3(), headDir = new THREE.Vector3();
+  function headPose() {
+    const cam = renderer.xr.isPresenting ? renderer.xr.getCamera(camera) : camera;
+    cam.getWorldPosition(head); cam.getWorldDirection(headDir); headDir.y = 0;
+    if (headDir.lengthSq() < 1e-6) headDir.set(0, 0, -1); headDir.normalize();
+  }
+  function showVrCard(c) {
+    if (!renderer.xr.isPresenting) return;
+    if (vrInfo.material.map) vrInfo.material.map.dispose();
+    vrInfo.material.map = texture(c); vrInfo.material.needsUpdate = true;
+    vrInfo.geometry.dispose(); vrInfo.geometry = new THREE.PlaneGeometry(0.5, 0.5 * aspect(c));
+    headPose();
+    vrInfo.position.set(head.x + headDir.x * 0.55, head.y - 0.22, head.z + headDir.z * 0.55);
+    vrInfo.lookAt(head.x, head.y - 0.1, head.z); vrInfo.visible = true;
+  }
+  // ---------- Reader: the selected panel or a linked page as a big card you scroll with the thumbstick ----------
+  // Content is laid out once into draw ops; a window of it (up to 4096 px tall) is drawn into one canvas and
+  // the visible part is picked with texture offset/repeat, so scrolling costs nothing until the window ends.
+  const RW = 0.7, RVH = 0.78, RPX = 860, RSS = 1.6, RVPX = Math.round(RPX * RVH / RW);
+  const WIN_CAP = Math.floor(Math.min(renderer.capabilities.maxTextureSize || 4096, 4096) / RSS);
+  const BAR_H = 104, BAR_M = RW * BAR_H / RPX;
+  const reader = new THREE.Group(); reader.visible = false; scene.add(reader);
+  const rFrame = new THREE.Mesh(new THREE.PlaneGeometry(RW + 0.016, RVH + BAR_M + 0.028), new THREE.MeshBasicMaterial({ color: 0xf2b705 }));
+  rFrame.position.set(0, -BAR_M / 2 - 0.003, -0.002); reader.add(rFrame);
+  const rPage = new THREE.Mesh(new THREE.PlaneGeometry(RW, RVH), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  reader.add(rPage);
+  const rBar = new THREE.Mesh(new THREE.PlaneGeometry(RW, BAR_M), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  rBar.position.set(0, -RVH / 2 - BAR_M / 2 - 0.006, 0); reader.add(rBar);
+  const rThumb = new THREE.Mesh(new THREE.PlaneGeometry(0.008, 0.1), new THREE.MeshBasicMaterial({ color: 0xf2b705, transparent: true, opacity: 0.85 }));
+  rThumb.position.z = 0.001; reader.add(rThumb);
+  const FONTS = { h1: '700 44px "Space Grotesk", sans-serif', h2: '700 34px "Space Grotesk", sans-serif', h3: '700 29px "Space Grotesk", sans-serif',
+    body: '400 27px Inter, sans-serif', detail: '400 25px Inter, sans-serif', meta: '400 21px Inter, sans-serif', pre: '400 21px ui-monospace, monospace', label: '600 22px Inter, sans-serif' };
+  const LH = { h1: 52, h2: 42, h3: 36, body: 38, detail: 35, meta: 28, pre: 28, label: 38 };
+  const INK = { h1: '#f4efe0', h2: '#f4efe0', h3: '#f2b705', body: '#ddd6c1', detail: '#c2baa4', meta: '#8f876f', pre: '#cfe3c8', label: '#a39b86' };
+  const mctx = document.createElement('canvas').getContext('2d');
+  function wrapAll(ctx, text, max) {
+    const out = [];
+    for (const para of String(text == null ? '' : text).split('\n')) {
+      const words = para.split(/\s+/).filter(Boolean); let line = '';
+      if (!words.length) { if (out.length && out[out.length - 1] !== '') out.push(''); continue; }
+      for (let w of words) {
+        while (ctx.measureText(w).width > max) { // a word longer than the line (URLs, paths): break it
+          let k = w.length; const pre = line ? line + ' ' : '';
+          while (k > 1 && ctx.measureText(pre + w.slice(0, k)).width > max) k--;
+          if (k <= 1 && line) { out.push(line); line = ''; continue; }
+          out.push(pre + w.slice(0, k)); line = ''; w = w.slice(k);
+        }
+        const test = line ? line + ' ' + w : w;
+        if (ctx.measureText(test).width > max && line) { out.push(line); line = w; } else line = test;
+      }
+      if (line) out.push(line);
+    }
+    while (out.length && out[out.length - 1] === '') out.pop();
+    return out;
+  }
+  function wrapPre(ctx, text, max) {
+    const out = [];
+    for (let l of String(text || '').replace(/\t/g, '    ').split('\n')) {
+      if (out.length > 240) { out.push('…'); break; }
+      while (l.length && ctx.measureText(l).width > max) { let k = l.length; while (k > 1 && ctx.measureText(l.slice(0, k)).width > max) k--; out.push(l.slice(0, k)); l = l.slice(k); }
+      out.push(l);
+    }
+    return out;
+  }
+  let rLayout = null, rWin = null, rScroll = 0, readerPinned = false, barButtons = [], barHover = -1;
+  function layoutDoc(blocks, d) {
+    const ops = []; let y = 30; const X = 34, MAXW = RPX - 2 * X;
+    const again = () => { if (doc === d && reader.visible) relayoutReader(); };
+    for (const b of blocks) {
+      if (b.kind === 'chips') { if (b.chips.length) { ops.push({ k: 'chips', chips: b.chips, y, h: 40 }); y += 56; } continue; }
+      if (b.kind === 'rule') { ops.push({ k: 'rule', y: y + 4, h: 2 }); y += 22; continue; }
+      if (b.kind === 'image') {
+        const e = imageEntry(b.ref, again);
+        if (e.state === 'ok' && e.img.naturalWidth) {
+          const h = Math.round(Math.min(b.full ? 1e6 : (b.maxH || 460), MAXW * e.img.naturalHeight / e.img.naturalWidth));
+          ops.push({ k: 'img', e, x: X, y, w: MAXW, h }); y += h + 18;
+        } else {
+          const h = b.full ? 320 : 120;
+          ops.push({ k: 'ph', y, h, t: e.state === 'err' ? 'Obrázek se nepodařilo načíst.' : (b.wait || 'Načítám obrázek…') }); y += h + 18;
+        }
+        continue;
+      }
+      if (b.kind === 'fields') {
+        for (const [k, v] of b.rows) {
+          mctx.font = FONTS.body; const vl = wrapAll(mctx, v, MAXW - 236).slice(0, 12);
+          mctx.font = FONTS.label; const kl = wrapAll(mctx, k, 216).slice(0, 2);
+          kl.forEach((l, i) => ops.push({ k: 't', s: 'label', t: l, x: X, y: y + i * LH.body + 28 }));
+          vl.forEach((l, i) => ops.push({ k: 't', s: 'body', t: l, x: X + 236, y: y + i * LH.body + 28 }));
+          y += Math.max(vl.length, kl.length, 1) * LH.body + 4;
+        }
+        y += 12; continue;
+      }
+      const st = FONTS[b.style] ? b.style : 'body'; mctx.font = FONTS[st];
+      if (st[0] === 'h' && ops.length) y += 14;
+      const lines = st === 'pre' ? wrapPre(mctx, b.text, MAXW - 24) : wrapAll(mctx, b.text, MAXW);
+      if (st === 'pre') ops.push({ k: 'box', y: y - 4, h: lines.length * LH.pre + 14 });
+      for (const l of lines) { ops.push({ k: 't', s: st, t: l, x: X + (st === 'pre' ? 12 : 0), y: y + Math.round(LH[st] * 0.76), c: b.color }); y += LH[st]; }
+      y += b.after != null ? b.after : (st === 'pre' ? 20 : 12);
+    }
+    return { ops, h: y + 26 };
+  }
+  function drawOp(ctx, op) {
+    if (op.k === 't') { ctx.font = FONTS[op.s]; ctx.fillStyle = op.c || INK[op.s]; ctx.fillText(op.t, op.x, op.y); }
+    else if (op.k === 'img') { try { drawContain(ctx, op.e.img, op.x, op.y, op.w, op.h); } catch (_) {} }
+    else if (op.k === 'ph') { roundRect(ctx, 34, op.y, RPX - 68, op.h, 12); ctx.fillStyle = '#221d12'; ctx.fill(); ctx.fillStyle = '#8f876f'; ctx.font = FONTS.detail; ctx.textAlign = 'center'; ctx.fillText(op.t, RPX / 2, op.y + op.h / 2 + 9); ctx.textAlign = 'left'; }
+    else if (op.k === 'rule') { ctx.fillStyle = '#3a3220'; ctx.fillRect(34, op.y, RPX - 68, 2); }
+    else if (op.k === 'box') { roundRect(ctx, 34, op.y, RPX - 68, op.h, 10); ctx.fillStyle = '#0f0d08'; ctx.fill(); }
+    else if (op.k === 'chips') drawChips(ctx, op.chips, 34, op.y, RPX - 34);
+  }
+  function renderWindow(start) {
+    const L = rLayout; const winH = Math.max(RVPX, Math.min(L.h, WIN_CAP));
+    start = THREE.MathUtils.clamp(start, 0, Math.max(0, L.h - winH));
+    const c = document.createElement('canvas'); c.width = Math.round(RPX * RSS); c.height = Math.round(winH * RSS);
+    const ctx = c.getContext('2d'); ctx.setTransform(RSS, 0, 0, RSS, 0, 0);
+    ctx.fillStyle = '#16130b'; ctx.fillRect(0, 0, RPX, winH); ctx.translate(0, -start);
+    for (const op of L.ops) {
+      const top = op.k === 't' ? op.y - 50 : op.y, bot = op.k === 't' ? op.y + 16 : op.y + (op.h || 0);
+      if (bot >= start && top <= start + winH) drawOp(ctx, op);
+    }
+    if (rWin) rWin.tex.dispose();
+    rWin = { start, h: winH, tex: texture(c) };
+    rPage.material.map = rWin.tex; rPage.material.needsUpdate = true;
+    applyScroll();
+  }
+  function applyScroll() {
+    if (!rLayout) return;
+    const maxS = Math.max(0, rLayout.h - RVPX); rScroll = THREE.MathUtils.clamp(rScroll, 0, maxS);
+    if (!rWin || rScroll < rWin.start || rScroll + RVPX > rWin.start + rWin.h) { rWin && rWin.tex.dispose(); rWin = null; renderWindow(rScroll - (Math.min(rLayout.h, WIN_CAP) - RVPX) / 2); return; }
+    const t = rWin.tex; t.repeat.set(1, RVPX / rWin.h); t.offset.set(0, 1 - (rScroll - rWin.start + RVPX) / rWin.h);
+    rThumb.visible = maxS > 0;
+    if (maxS > 0) { const th = Math.max(0.05, RVH * RVPX / rLayout.h); rThumb.scale.y = th / 0.1; rThumb.position.set(RW / 2 - 0.008, RVH / 2 - th / 2 - (RVH - th) * rScroll / maxS, 0.001); }
+  }
+  function relayoutReader() { if (!doc) return; const s = rScroll; rLayout = layoutDoc(docBlocks(doc), doc); if (rWin) rWin.tex.dispose(); rWin = null; rScroll = s; applyScroll(); }
+  function docButtons(d) {
+    const st = player.key === d.key ? player.state : 'idle';
+    const b = [{ id: 'play', label: st === 'playing' ? '❚❚ Pauza' : st === 'paused' ? '▶ Dál' : '▶ Poslech', primary: true }];
+    if (d.kind === 'node') {
+      b.push({ id: 'pick', label: SEL.has(d.node._id) ? '★ Vybráno' : '☆ Vybrat' });
+      if (hasKids(d.node)) b.push({ id: 'open', label: '▸ Otevřít ' + kids(d.node).length });
+      if (SRV && safeUrl(d.node.url)) b.push({ id: 'preview', label: '↗ Náhled' });
+    } else {
+      if (d.page && d.page.shot) b.push({ id: 'shot', label: d.kind === 'shot' ? '≡ Text' : '▣ Snímek' });
+      b.push({ id: 'back', label: '◂ Zpět' });
+    }
+    b.push({ id: 'close', label: '✕', wt: 0.42 });
+    return b;
+  }
+  function drawBar() {
+    if (!doc) return;
+    const c = document.createElement('canvas'); c.width = RPX * 2; c.height = BAR_H * 2; const ctx = c.getContext('2d'); ctx.scale(2, 2);
+    ctx.fillStyle = '#0f0d08'; ctx.fillRect(0, 0, RPX, BAR_H);
+    const btns = docButtons(doc), gap = 12, x0 = 18, sum = btns.reduce((a, b) => a + (b.wt || 1), 0), unit = (RPX - 2 * x0 - gap * (btns.length - 1)) / sum;
+    let x = x0; barButtons = btns.map((b) => { const w = unit * (b.wt || 1); const r = { ...b, x, w }; x += w + gap; return r; });
+    ctx.font = '600 25px Inter, sans-serif'; ctx.textAlign = 'center';
+    barButtons.forEach((b, i) => {
+      roundRect(ctx, b.x, 16, b.w, BAR_H - 32, 14); ctx.fillStyle = i === barHover ? '#3a3220' : '#1f1b10'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = b.primary ? '#f2b705' : '#3a3220'; ctx.stroke();
+      ctx.fillStyle = b.primary ? '#f2b705' : '#ece6d4'; ctx.fillText(b.label, b.x + b.w / 2, BAR_H / 2 + 9);
+    });
+    if (rBar.material.map) rBar.material.map.dispose(); rBar.material.map = texture(c); rBar.material.needsUpdate = true;
+  }
+  const barIndexAt = (u) => { const x = u * RPX; return barButtons.findIndex((b) => x >= b.x && x <= b.x + b.w); };
+  function placeReader(side) {
+    headPose(); const right = new THREE.Vector3(-headDir.z, 0, headDir.x);
+    reader.position.set(head.x, head.y - 0.12, head.z).addScaledVector(headDir, 0.74).addScaledVector(right, 0.3 * (side || 0));
+    reader.lookAt(head);
+  }
+  function showDoc(d, side) {
+    doc = d;
+    if (renderer.xr.isPresenting) {
+      rLayout = layoutDoc(docBlocks(d), d); rScroll = 0; if (rWin) rWin.tex.dispose(); rWin = null;
+      rFrame.material.color.set(docColor(d)); applyScroll(); barHover = -1; drawBar();
+      if (!readerPinned && (side != null || !reader.visible)) placeReader(side == null ? 1 : side);
+      reader.visible = true;
+    }
+    playerUi();
+  }
+  function hideReader() { reader.visible = false; }
+  function readerAction(id) {
+    if (!doc) return;
+    if (id === 'play') togglePlay(doc);
+    else if (id === 'open') { const n = doc.node; openNode(n); }
+    else if (id === 'preview') openPreview(doc.node, doc.group);
+    else if (id === 'pick') togglePick(doc.node);
+    else if (id === 'shot') toggleShot();
+    else if (id === 'back') { if (player.key === doc.key) stopSpeech(); if (nodeDoc) showDoc(nodeDoc); }
+    else if (id === 'close') select(null);
+  }
+  const uo = new THREE.Vector3(), ud = new THREE.Vector3(), uiTargets = [rBar, rPage, rFrame];
+  function uiHit(c) {
+    if (!reader.visible) return null;
+    tmpM.identity().extractRotation(c.matrixWorld); uo.setFromMatrixPosition(c.matrixWorld); ud.set(0, 0, -1).applyMatrix4(tmpM);
+    raycaster.set(uo, ud); return raycaster.intersectObjects(uiTargets, false)[0] || null;
+  }
+  function onUiClick(hit) {
+    if (hit.object === rBar) { const i = barIndexAt(hit.uv.x); if (i >= 0) readerAction(barButtons[i].id); return; }
+    if (hit.object === rPage && hit.uv) { if (hit.uv.y < 0.2) { rScroll += RVPX * 0.8; applyScroll(); } else if (hit.uv.y > 0.85) { rScroll -= RVPX * 0.8; applyScroll(); } }
+  }
+  const raycaster = new THREE.Raycaster();
+  function hitFromRay(origin, direction) { raycaster.set(origin, direction); const hit = raycaster.intersectObjects(meshes, false)[0]; return hit ? hit.object : null; }
+  function setHover(mesh) {
+    if (mesh === hovered) return;
+    if (hovered && hovered !== selected) setHighlight(hovered, false);
+    hovered = mesh; if (hovered && hovered !== selected) setHighlight(hovered, true);
+  }
+
+  // ---------- Desktop / phone / Quest-browser look-around ----------
+  let yaw = 0, pitch = -0.08, dragging = false, moved = 0, last = null; const pointers = new Map(); let pinch = null;
+  const el = renderer.domElement;
+  function applyLook() { camera.rotation.set(pitch, yaw, 0, 'YXZ'); }
+  applyLook();
+  el.addEventListener('pointerdown', (e) => { el.setPointerCapture(e.pointerId); pointers.set(e.pointerId, e); dragging = true; moved = 0; last = e; el.style.cursor = 'grabbing'; });
+  el.addEventListener('pointermove', (e) => {
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, e);
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (pinch) { camera.fov = THREE.MathUtils.clamp(camera.fov * pinch / d, 30, 95); camera.updateProjectionMatrix(); }
+      pinch = d; moved = 99; return;
+    }
+    if (dragging && last) {
+      const dx = e.clientX - last.clientX, dy = e.clientY - last.clientY; moved += Math.abs(dx) + Math.abs(dy);
+      yaw += dx * 0.005; pitch = THREE.MathUtils.clamp(pitch + dy * 0.004, -1.2, 1.2); applyLook(); last = e;
+    } else if (e.pointerType === 'mouse') setHover(pick(e));
+  });
+  function endPointer(e) {
+    pointers.delete(e.pointerId); if (pointers.size < 2) pinch = null;
+    if (dragging && moved < 6) select(pick(e));
+    dragging = pointers.size > 0; last = null; el.style.cursor = 'grab';
+  }
+  el.addEventListener('pointerup', endPointer);
+  el.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); dragging = false; pinch = null; });
+  el.addEventListener('wheel', (e) => { e.preventDefault(); camera.fov = THREE.MathUtils.clamp(camera.fov + e.deltaY * 0.03, 30, 95); camera.updateProjectionMatrix(); }, { passive: false });
+  const ndc = new THREE.Vector2();
+  function pick(e) {
+    const r = el.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera); const hit = raycaster.intersectObjects(meshes, false)[0]; return hit ? hit.object : null;
+  }
+
+  // ---------- VR controllers ----------
+  const helpMesh = (() => {
+    const c = helpCanvas();
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2 * aspect(c)), new THREE.MeshBasicMaterial({ map: texture(c), transparent: true, depthTest: false }));
+    m.position.set(0, 0.09, -0.06); m.rotation.x = -0.75; m.renderOrder = 10; return m;
+  })();
+  const controllers = [0, 1].map((i) => {
+    const c = renderer.xr.getController(i);
+    const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xf2b705 }));
+    ray.scale.z = 3; c.add(ray);
+    c.userData = { source: null, grab: null, ray, btn: {}, snapLatch: false };
+    c.addEventListener('connected', (e) => { c.userData.source = e.data; if (e.data.handedness === 'left') c.add(helpMesh); });
+    c.addEventListener('disconnected', () => { c.userData.source = null; if (helpMesh.parent === c) c.remove(helpMesh); endGrab(c); });
+    c.addEventListener('selectstart', () => {
+      const ui = uiHit(c); if (ui) { onUiClick(ui); return; }
+      const m = controllerHit(c); if (!m && reader.visible) return; // a miss next to the card keeps it open
+      select(m, false, c);
+    });
+    c.addEventListener('squeezestart', () => startGrab(c));
+    c.addEventListener('squeezeend', () => endGrab(c));
+    rig.add(c); return c;
+  });
+  const o = new THREE.Vector3(), d = new THREE.Vector3();
+  function controllerHit(c) { tmpM.identity().extractRotation(c.matrixWorld); o.setFromMatrixPosition(c.matrixWorld); d.set(0, 0, -1).applyMatrix4(tmpM); return hitFromRay(o, d); }
+  const ctrlPos = (c, v) => v.setFromMatrixPosition(c.matrixWorld);
+  const Y = new THREE.Vector3(0, 1, 0);
+  let worldGrab = null; let linksDirty = false;
+  function startGrab(c) {
+    const cp = ctrlPos(c, new THREE.Vector3());
+    if (uiHit(c)) { c.userData.grab = { reader: true, offset: reader.position.clone().sub(cp) }; readerPinned = true; c.userData.ray.material.color.set(0x4ade80); rebaseWorldGrab(); return; }
+    const hit = controllerHit(c);
+    if (hit) { const col = hit.parent; c.userData.grab = { col, offset: col.getWorldPosition(new THREE.Vector3()).sub(cp) }; c.userData.ray.material.color.set(0x4ade80); }
+    else { c.userData.grab = { world: true }; c.userData.ray.material.color.set(0x60a5fa); }
+    rebaseWorldGrab();
+  }
+  function endGrab(c) { if (!c.userData.grab) return; c.userData.grab = null; c.userData.ray.material.color.set(0xf2b705); rebaseWorldGrab(); }
+  function rebaseWorldGrab() {
+    const hands = controllers.filter((c) => c.userData.grab && c.userData.grab.world);
+    if (!hands.length) { worldGrab = null; return; }
+    worldGrab = { hands, pts: hands.map((c) => ctrlPos(c, new THREE.Vector3())), pos: world.position.clone(), rotY: world.rotation.y, scale: world.scale.x };
+  }
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), m0 = new THREE.Vector3(), m1 = new THREE.Vector3(), tmp = new THREE.Vector3();
+  const ang = (v) => Math.atan2(-v.z, v.x);
+  function applyGrabs() {
+    if (worldGrab) {
+      const g = worldGrab;
+      if (g.hands.length === 1) { ctrlPos(g.hands[0], v1); world.position.copy(g.pos).add(v1.sub(g.pts[0])); }
+      else {
+        const a = ctrlPos(g.hands[0], new THREE.Vector3()), b = ctrlPos(g.hands[1], new THREE.Vector3());
+        m0.copy(g.pts[0]).add(g.pts[1]).multiplyScalar(0.5); m1.copy(a).add(b).multiplyScalar(0.5);
+        v0.copy(g.pts[1]).sub(g.pts[0]); v1.copy(b).sub(a);
+        const d0 = Math.hypot(v0.x, v0.z) || 1e-3, d1 = Math.hypot(v1.x, v1.z);
+        const s = THREE.MathUtils.clamp(g.scale * d1 / d0, 0.25, 4); const k = s / g.scale; const dA = ang(v1) - ang(v0);
+        world.scale.setScalar(s); world.rotation.y = g.rotY + dA;
+        tmp.copy(g.pos).sub(m0).multiplyScalar(k).applyAxisAngle(Y, dA); world.position.copy(m1).add(tmp);
+      }
+    }
+    for (const c of controllers) {
+      const g = c.userData.grab; if (!g) continue;
+      if (g.reader) { ctrlPos(c, tmp).add(g.offset); reader.position.copy(tmp); headPose(); reader.lookAt(head); continue; }
+      if (!g.col) continue;
+      ctrlPos(c, tmp).add(g.offset); const target = tmp.clone();
+      content.worldToLocal(tmp); g.col.position.copy(tmp);
+      headPose(); g.col.lookAt(head.x, target.y, head.z); linksDirty = true;
+    }
+  }
+  // Tap vs hold: onTap on a short press; onHoldEnd after a long one; onHoldStart fires once the hold is long
+  // enough (push-to-talk starts while the button is still down).
+  function holdButton(c, i, gp, onTap, onHoldEnd, ms, onHoldStart, onHoldRelease) {
+    const now = !!(gp.buttons[i] && gp.buttons[i].pressed); const u = c.userData; u.hold = u.hold || {};
+    const h = u.hold[i] || (u.hold[i] = { down: 0, long: false });
+    const t = performance.now();
+    if (now && !h.down) { h.down = t; h.long = false; }
+    else if (now && h.down && !h.long && t - h.down >= ms) { h.long = true; if (onHoldStart) onHoldStart(); }
+    else if (!now && h.down) {
+      if (h.long) { if (onHoldRelease) onHoldRelease(); if (onHoldEnd) onHoldEnd(); } else onTap();
+      h.down = 0; h.long = false;
+    }
+  }
+  function pressedEdge(c, i, gp) { const now = !!(gp.buttons[i] && gp.buttons[i].pressed); const was = !!c.userData.btn[i]; c.userData.btn[i] = now; return now && !was; }
+  function scaleWorldAround(p, k) { const s = THREE.MathUtils.clamp(world.scale.x * k, 0.25, 4); k = s / world.scale.x; world.position.sub(p).multiplyScalar(k).add(p); world.scale.setScalar(s); }
+  function resetLayout() {
+    world.position.set(0, 0, 0); world.rotation.set(0, 0, 0); world.scale.setScalar(1); rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
+    for (const col of columns) { col.position.copy(col.userData.home.p); col.quaternion.copy(col.userData.home.q); }
+    linksDirty = true; readerPinned = false; select(null);
+  }
+  function mapAroundMe() { headPose(); world.position.set(head.x, 0, head.z); world.rotation.set(0, Math.atan2(-headDir.x, -headDir.z), 0); }
+  function handleSticks(dt) {
+    if (worldGrab && worldGrab.hands.length === 2) return;
+    for (const c of controllers) {
+      const src = c.userData.source; const gp = src && src.gamepad; if (!gp) continue;
+      const ax = gp.axes.length >= 4 ? gp.axes[2] : (gp.axes[0] || 0), ay = gp.axes.length >= 4 ? gp.axes[3] : (gp.axes[1] || 0);
+      const x = Math.abs(ax) > 0.18 ? ax : 0, y = Math.abs(ay) > 0.18 ? ay : 0;
+      if (pressedEdge(c, 3, gp)) goBack();
+      holdButton(c, 4, gp, () => (reader.visible && doc ? togglePlay(doc) : readSelection()), () => resetLayout(), 900);
+      holdButton(c, 5, gp, () => { mapAroundMe(); if (reader.visible) { readerPinned = false; placeReader(src.handedness === 'left' ? -1 : 1); } }, null, 350, () => talkStart(), () => talkStop());
+      if (c.userData.ui) { if (y) { rScroll += y * 1300 * dt; applyScroll(); } continue; } // the stick scrolls the card it points at
+      if (src.handedness === 'left') {
+        if (x || y) { headPose(); const right = tmp.set(-headDir.z, 0, headDir.x); rig.position.addScaledVector(headDir, -y * 1.4 * dt).addScaledVector(right, x * 1.4 * dt); }
+      } else {
+        if (Math.abs(x) > 0.7 && !c.userData.snapLatch) {
+          c.userData.snapLatch = true; headPose(); const a = x > 0 ? -Math.PI / 6 : Math.PI / 6; const p = new THREE.Vector3(head.x, 0, head.z);
+          rig.position.sub(p).applyAxisAngle(Y, a).add(p); rig.rotation.y += a;
+        } else if (Math.abs(x) < 0.3) c.userData.snapLatch = false;
+        if (y && Math.abs(x) < 0.5) { headPose(); scaleWorldAround(head.clone(), Math.exp(-y * 0.9 * dt)); }
+      }
+    }
+  }
+
+
+  // ---------- Voice: read the selection aloud, push-to-talk questions, typed commands ----------
+  const voiceBtn = document.getElementById('voice'), talkBtn = document.getElementById('talk'), cmdForm = document.getElementById('cmdform');
+  let voiceOn = true; try { voiceOn = localStorage.getItem('map3d-voice') !== 'off'; } catch (_) {}
+  function setVoiceBtn() { voiceBtn.setAttribute('aria-pressed', String(voiceOn)); voiceBtn.textContent = voiceOn ? '🔊 Hlas' : '🔇 Hlas'; }
+  setVoiceBtn();
+  voiceBtn.addEventListener('click', () => { voiceOn = !voiceOn; setVoiceBtn(); try { localStorage.setItem('map3d-voice', voiceOn ? 'on' : 'off'); } catch (_) {} if (!voiceOn) stopSpeech(); });
+  let audio = null, ttsSeq = 0;
+  // The player reads a whole doc (panel or page) in chunks: the first one short so it starts quickly,
+  // the next one fetched while the current one plays. Pause keeps the place; anything else spoken stops it.
+  const player = { state: 'idle', key: null, chunks: [], i: 0, pre: null };
+  function stopSpeech() {
+    ttsSeq++; if (audio) { audio.pause(); audio = null; } if (window.speechSynthesis) speechSynthesis.cancel();
+    if (player.state !== 'idle') { player.state = 'idle'; player.key = null; player.pre = null; playerUi(); }
+  }
+  function chunkText(text) {
+    const sents = String(text).replace(/\s+/g, ' ').match(/[^.!?…]+(?:[.!?…]+|$)\s*/g) || [];
+    const out = []; let cur = '';
+    for (let s of sents) {
+      const max = out.length ? 380 : 170;
+      if (cur && (cur + s).length > max) { out.push(cur.trim()); cur = ''; }
+      while (s.length > 380) { let k = s.lastIndexOf(', ', 380); if (k < 120) k = s.lastIndexOf(' ', 380); if (k < 1) k = 380; out.push(s.slice(0, k + 1).trim()); s = s.slice(k + 1); }
+      cur += s;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function utter(text) {
+    const u = new SpeechSynthesisUtterance(text); const v = speechSynthesis.getVoices().find((x) => /^cs/i.test(x.lang));
+    if (v) u.voice = v; u.lang = v ? v.lang : 'cs-CZ'; return u;
+  }
+  async function ttsUrl(text) {
+    const r = await fetch(SRV.base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    if (!r.ok) throw new Error('tts ' + r.status); return URL.createObjectURL(await r.blob());
+  }
+  function startPlayer(text, key) {
+    stopSpeech(); const my = ttsSeq;
+    Object.assign(player, { state: 'playing', key, chunks: chunkText(text), i: 0, pre: null });
+    playerUi(); playChunk(my);
+  }
+  async function playChunk(my) {
+    if (my !== ttsSeq) return;
+    if (player.i >= player.chunks.length) { player.state = 'idle'; player.key = null; playerUi(); return; }
+    const text = player.chunks[player.i], next = () => { if (my === ttsSeq) { player.i++; playChunk(my); } };
+    if (SRV) {
+      try {
+        const url = await (player.pre && player.pre.i === player.i ? player.pre.p : ttsUrl(text));
+        if (my !== ttsSeq) return;
+        if (player.i + 1 < player.chunks.length) { const n = player.i + 1; player.pre = { i: n, p: ttsUrl(player.chunks[n]) }; player.pre.p.catch(() => {}); }
+        audio = new Audio(url); audio.onended = next;
+        if (player.state === 'playing') audio.play().catch(() => {});
+        return;
+      } catch (_) { if (my !== ttsSeq) return; }
+    }
+    if (window.speechSynthesis && window.SpeechSynthesisUtterance) { audio = null; const u = utter(text); u.onend = next; speechSynthesis.speak(u); }
+    else { player.state = 'idle'; player.key = null; playerUi(); }
+  }
+  function togglePlay(d) {
+    if (!d) return;
+    if (player.key === d.key && player.state === 'playing') { player.state = 'paused'; if (audio) audio.pause(); else if (window.speechSynthesis) speechSynthesis.pause(); }
+    else if (player.key === d.key && player.state === 'paused') { player.state = 'playing'; if (audio) audio.play().catch(() => {}); else if (window.speechSynthesis) speechSynthesis.resume(); }
+    else { const t = docSpeech(d); if (t) startPlayer(t, d.key); return; }
+    playerUi();
+  }
+  function playerUi() {
+    const lab = (d) => { const st = d && player.key === d.key ? player.state : 'idle'; return st === 'playing' ? '⏸ Pauza' : st === 'paused' ? '▶ Pokračovat' : '▶ Poslechnout'; };
+    dPlay.textContent = lab(nodeDoc);
+    if (!pv.hidden && doc && doc.kind !== 'node') pvPlay.textContent = lab(doc);
+    if (reader.visible && doc) drawBar();
+  }
+  async function speak(text, force) {
+    if ((!voiceOn && !force) || !text) return;
+    stopSpeech(); const my = ttsSeq;
+    if (SRV) {
+      try {
+        const r = await fetch(SRV.base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+        if (r.ok) { const b = await r.blob(); if (my !== ttsSeq) return; audio = new Audio(URL.createObjectURL(b)); audio.play().catch(() => {}); return; }
+      } catch (_) {}
+      if (my !== ttsSeq) return;
+    }
+    if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      speechSynthesis.speak(utter(text));
+    }
+  }
+  function countBy(list, key, defs) {
+    const c = {}; for (const n of list) if (n[key] && defs[n[key]]) c[n[key]] = (c[n[key]] || 0) + 1;
+    return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => v + '× ' + defs[k].label).join(', ');
+  }
+  function summary(n) {
+    const parts = [n.title];
+    if (STATUS[n.status]) parts.push(STATUS[n.status].label); if (TAGS[n.tag]) parts.push(TAGS[n.tag].label);
+    if (n.body) parts.push(n.body);
+    if (hasKids(n)) { const k = kids(n); const st = countBy(k, 'status', STATUS); parts.push('Obsahuje ' + k.length + ' položek' + (st ? ', z toho ' + st : '') + '. Spoušť znovu otevře'); }
+    return parts.map((p) => String(p).replace(/[.\s]+$/, '')).join('. ') + '.';
+  }
+  function viewSummary() {
+    const n = stack[stack.length - 1]; const g = currentGroups;
+    return n.title + '. ' + g.length + (g.length === 1 ? ' skupina' : g.length < 5 ? ' skupiny' : ' skupin') + ': ' + g.slice(0, 6).map((x) => x.title).join(', ') + (g.length > 6 ? ' a další' : '') + '.';
+  }
+  function readSelection() { speak(selected ? summary(selected.userData.node) : viewSummary(), true); }
+  function textCard(title, body) {
+    note.textContent = title + (body ? '\n' + body : '');
+    showVrCard(panelCanvas({ title, body }, '#f2b705', true));
+  }
+  const viewIds = () => stack.slice(1).map((n) => n._id);
+  function applyAction(a) {
+    if (!a) return;
+    if (a.type === 'back') { goBack(); return; }
+    if (a.type === 'selection' && Array.isArray(a.ids)) { setSelection(a.ids); return; }
+    if (a.type !== 'goto' || !Array.isArray(a.path)) return;
+    const nodes = []; let cur = DATA.root;
+    for (const id of a.path) { const n = kids(cur).find((c) => c._id === String(id)); if (!n) break; nodes.push(n); cur = n; }
+    if (!nodes.length) return;
+    const target = nodes[nodes.length - 1];
+    // open the target itself, or show the view where it is a panel (its grandparent) and select it
+    const viewPath = a.open && hasKids(target) ? nodes : nodes.slice(0, Math.max(0, nodes.length - 2));
+    stack.length = 1; for (const n of viewPath) stack.push(n);
+    buildView(stack[stack.length - 1]); afterNavigate();
+    const m = meshByNode[target._id]; if (m && !(a.open && hasKids(target))) select(m, true);
+  }
+  function handleAnswer(j) {
+    if (!j || j.error) { textCard('Chyba', j && j.error ? j.error : 'bez odpovědi'); return; }
+    textCard(j.say || '', j.heard ? 'Slyšela jsem: ' + j.heard : '');
+    applyAction(j.action); speak(j.say, true);
+  }
+  async function sendText(text) {
+    if (!SRV || !text.trim()) return;
+    textCard('Přemýšlím…', text);
+    try {
+      const r = await fetch(SRV.base + '/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, map: SRV.map, view: viewIds(), node: selected ? selected.userData.node._id : null }) });
+      handleAnswer(await r.json());
+    } catch (e) { textCard('Chyba', e.message); }
+  }
+  let rec = null, recStream = null, chunks = [];
+  async function talkStart() {
+    if (!SRV || rec) return;
+    if (!navigator.mediaDevices || !window.MediaRecorder) { textCard('Mikrofon tu nefunguje', 'Prohlížeč nepodporuje nahrávání.'); return; }
+    try { recStream = recStream || await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { textCard('Mikrofon není dostupný', (e && e.name) || ''); return; }
+    stopSpeech(); chunks = [];
+    const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    rec = new MediaRecorder(recStream, mime ? { mimeType: mime } : undefined);
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.start(); talkBtn.classList.add('on'); textCard('Poslouchám…', 'Pusť tlačítko, až domluvíš.');
+  }
+  async function talkStop() {
+    if (!rec) return; const r = rec; rec = null; talkBtn.classList.remove('on');
+    await new Promise((res) => { r.onstop = res; r.stop(); });
+    const blob = new Blob(chunks, { type: (r.mimeType || 'audio/webm').split(';')[0] });
+    if (blob.size < 1500) { textCard('Nic jsem neslyšela', ''); return; }
+    textCard('Přemýšlím…', '');
+    try {
+      const resp = await fetch(SRV.base + '/api/ask', { method: 'POST', body: blob, headers: { 'Content-Type': blob.type,
+        'X-Map3d-Map': encodeURIComponent(SRV.map), 'X-Map3d-View': viewIds().map(encodeURIComponent).join('|'),
+        'X-Map3d-Node': selected ? encodeURIComponent(selected.userData.node._id) : '' } });
+      handleAnswer(await resp.json());
+    } catch (e) { textCard('Chyba', e.message); }
+  }
+  let pendingNav = null;
+  if (SRV) {
+    fetch(SRV.base + '/api/selection?m=' + encodeURIComponent(SRV.map), { cache: 'no-store' }).then((r) => r.json()).then((j) => setSelection(j.ids || [])).catch(() => {});
+    talkBtn.hidden = false; cmdForm.hidden = false;
+    talkBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); talkStart(); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => talkBtn.addEventListener(ev, () => talkStop()));
+    window.addEventListener('keydown', (e) => { if ((e.key === 'v' || e.key === 'V') && !e.repeat && document.activeElement.id !== 'cmd') talkStart(); });
+    window.addEventListener('keyup', (e) => { if (e.key === 'v' || e.key === 'V') talkStop(); });
+    cmdForm.addEventListener('submit', (e) => { e.preventDefault(); const i = document.getElementById('cmd'); sendText(i.value); i.value = ''; i.blur(); });
+    // a map sent from Claude opens by itself (after VR ends, if you are in VR)
+    setInterval(async () => {
+      try {
+        const j = await (await fetch(SRV.base + '/latest', { cache: 'no-store' })).json();
+        if (j.seq > SRV.seq && j.name && j.name !== SRV.map) {
+          const url = SRV.base + '/m/' + encodeURIComponent(j.name); SRV.seq = j.seq;
+          if (renderer.xr.isPresenting) { pendingNav = url; textCard('Nová mapa: ' + j.name, 'Otevře se po ukončení VR.'); } else location.href = url;
+        }
+      } catch (_) {}
+    }, 4000);
+  }
+
+  // ---------- Enter VR ----------
+  const vrBtn = document.getElementById('vr'); const note = document.getElementById('note');
+  let session = null;
+  async function setupVr() {
+    if (!navigator.xr) { vrBtn.textContent = 'VR není k dispozici'; note.textContent = 'Tento prohlížeč neumí WebXR. Na Questu otevři stránku v Meta Quest Browseru. 3D zobrazení funguje i tak.'; return; }
+    let ok = false; try { ok = await navigator.xr.isSessionSupported('immersive-vr'); } catch (_) { ok = false; }
+    if (!ok) { vrBtn.textContent = 'VR není k dispozici'; note.textContent = 'Zařízení nebo rámeček stránky nepovoluje VR. 3D zobrazení funguje i tak: táhni pro rozhlédnutí.'; return; }
+    vrBtn.disabled = false; vrBtn.textContent = 'Vstoupit do VR';
+    vrBtn.addEventListener('click', async () => {
+      if (session) { session.end(); return; }
+      try {
+        session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+        camera.rotation.set(0, 0, 0); camera.position.set(0, 0, 0);
+        await renderer.xr.setSession(session); vrBtn.textContent = 'Ukončit VR';
+        setTimeout(() => { showVrCard(helpCanvas()); if (nodeDoc) showDoc(doc && doc.kind !== 'node' ? doc : nodeDoc, 1); }, 400);
+        session.addEventListener('end', () => { if (pendingNav) { location.href = pendingNav; return; } session = null; vrBtn.textContent = 'Vstoupit do VR'; camera.position.copy(DESK_CAM); applyLook(); vrInfo.visible = false; hideReader(); readerPinned = false; for (const c of controllers) endGrab(c); if (doc && doc.kind !== 'node') renderOverlay(doc); });
+      } catch (err) { session = null; note.textContent = 'VR se nespustilo (' + (err && err.name ? err.name : 'chyba') + '). Rámeček stránky ho může blokovat; 3D zobrazení funguje dál.'; }
+    });
+  }
+  window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let t0 = performance.now(), lastT = null;
+  renderer.setAnimationLoop((t) => {
+    const dt = lastT == null ? 0 : Math.min(0.05, (t - lastT) / 1000); lastT = t;
+    if (renderer.xr.isPresenting) {
+      for (const c of controllers) c.userData.ui = reader.visible && !c.userData.grab ? uiHit(c) : null;
+      handleSticks(dt); applyGrabs();
+      let hit = null, bi = -1;
+      for (const c of controllers) {
+        if (c.userData.grab) continue;
+        const u = c.userData.ui; if (u) { if (u.object === rBar && u.uv) bi = barIndexAt(u.uv.x); continue; }
+        hit = controllerHit(c) || hit;
+      }
+      setHover(hit); if (bi !== barHover) { barHover = bi; if (reader.visible) drawBar(); }
+    } else if (!reduce && !dragging && performance.now() - t0 < 2600) { const k = (performance.now() - t0) / 2600; yaw = Math.sin(k * Math.PI) * 0.35; applyLook(); }
+    if (linksDirty) { updateLinks(); linksDirty = false; }
+    ring.rotation.z = t * 0.0002; renderer.render(scene, camera);
+  });
+  const ready = document.fonts && document.fonts.load
+    ? Promise.all([document.fonts.load('700 38px "Space Grotesk"'), document.fonts.load('400 28px Inter'), document.fonts.load('600 22px Inter')]).catch(() => {})
+    : Promise.resolve();
+  Promise.race([ready, new Promise((r) => setTimeout(r, 1500))]).then(() => { buildView(DATA.root); setupVr(); t0 = performance.now(); });
+  // ?debug exposes internals for automated checks (no WebGL needed for the 2D parts)
+  if (/[?&]debug\b/.test(location.search)) window.__map3d = {
+    select: (id) => {
+      if (meshByNode[id]) return select(meshByNode[id]);
+      const path = (function find(n, acc) { for (const c of kids(n)) { const p = acc.concat([c._id]); if (c._id === id) return p; const r = find(c, p); if (r) return r; } return null; })(DATA.root, []);
+      if (path) applyAction({ type: 'goto', path, open: false });
+    }, openPreview: () => nodeDoc && openPreview(nodeDoc.node, nodeDoc.group), toggleShot,
+    panelCanvas: (id) => { const m = meshByNode[id]; return m && panelCanvas(m.userData.node, m.userData.group.color, false); },
+    showReader: () => { if (!doc) return null; rLayout = layoutDoc(docBlocks(doc), doc); rScroll = 0; rWin = null; applyScroll(); drawBar(); return { page: rWin.tex.image, bar: rBar.material.map.image, h: rLayout.h, win: rWin.h }; },
+    scroll: (px) => { rScroll += px; applyScroll(); return { scroll: rScroll, start: rWin.start, page: rWin.tex.image, offset: rWin.tex.offset.y, repeat: rWin.tex.repeat.y }; },
+    chunks: chunkText, speech: () => doc && docSpeech(doc), doc: () => doc, ids: () => Object.keys(meshByNode)
+  };
+})();
+</script>
+</body>
+</html>

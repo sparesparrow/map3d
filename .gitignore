@@ -1,0 +1,4 @@
+mcp/.venv/
+__pycache__/
+.pytest_cache/
+*-workspace/

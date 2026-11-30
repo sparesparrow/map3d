@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__MAP3D_TITLE__</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap">
+<style>
+/* map2d: the same map data as map3d, drawn as a classic collapsible tree (mind map) you pan and zoom.
+   Click a card for its detail; ▸ opens or closes a group. */
+:root {
+  --bg: #f6f3ea; --surface: #fffdf7; --surface-2: #efe9da; --line: #d9d0bb; --fg: #1f1b10; --muted: #6b6450; --accent: #8a6500;
+  --link: #c0367a; --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0a0907; --surface: #16130b; --surface-2: #221d12; --line: #3a3220; --fg: #ece6d4; --muted: #a39b86; --accent: #f2b705;
+    --link: #f472b6; --shadow: none; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0a0907; --surface: #16130b; --surface-2: #221d12; --line: #3a3220; --fg: #ece6d4; --muted: #a39b86; --accent: #f2b705;
+  --link: #f472b6; --shadow: none; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: calc(env(safe-area-inset-top, 0px) + 10px) max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--line); background: var(--surface); }
+h1 { margin: 0; font: 700 1.1rem/1.2 var(--display); }
+h1 small { display: block; font: 400 0.74rem/1.3 var(--body); color: var(--muted); }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-left: auto; }
+.tools input { background: var(--bg); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 6px 10px; font: 0.82rem var(--body); width: 12rem; max-width: 46vw; }
+button, .btn { background: var(--surface-2); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 6px 10px; font: 0.8rem var(--body); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+button:hover, .btn:hover { border-color: var(--accent); }
+button:focus-visible, .btn:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; width: 100%; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; background: var(--surface); }
+.chip i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+main { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+#canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+#canvas:active { cursor: grabbing; }
+.node rect.card { fill: var(--surface); stroke-width: 1.5; filter: drop-shadow(0 1px 1px rgba(0,0,0,0.06)); }
+.node.hit rect.card { stroke-width: 3; }
+.node.sel rect.card { fill: var(--surface-2); stroke-width: 3; }
+.node text { fill: var(--fg); font: 600 13px var(--body); pointer-events: none; }
+.node text.sub { fill: var(--muted); font: 400 11px var(--body); }
+.node .tog { cursor: pointer; }
+.node .tog rect { fill: var(--surface-2); stroke: var(--line); }
+.node .tog text { fill: var(--accent); font: 700 11px var(--body); }
+.node .star { fill: var(--accent); font: 700 13px var(--body); }
+path.edge { fill: none; stroke: var(--line); stroke-width: 1.4; }
+path.rel { fill: none; stroke: var(--link); stroke-width: 1.4; stroke-dasharray: 5 4; opacity: 0.75; }
+aside { width: min(440px, 42vw); border-left: 1px solid var(--line); background: var(--surface); overflow: auto; overscroll-behavior: contain; padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(env(safe-area-inset-bottom, 0px) + 24px) 16px; }
+aside[hidden] { display: none; }
+aside h2 { margin: 4px 0 4px; font: 700 1.1rem/1.3 var(--display); overflow-wrap: anywhere; }
+aside .where { color: var(--muted); font-size: 0.75rem; overflow-wrap: anywhere; }
+aside .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.doc img { display: block; max-width: 100%; max-height: 260px; border-radius: 6px; margin: 8px 0; background: var(--surface-2); }
+.doc p { margin: 0 0 10px; font-size: 0.88rem; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.doc p.detail { color: var(--muted); }
+.doc p.meta { color: var(--muted); font-size: 0.75rem; }
+.doc h3, .doc h4, .doc h5 { font-family: var(--display); margin: 14px 0 6px; overflow-wrap: anywhere; }
+.doc pre { background: var(--surface-2); padding: 8px 10px; border-radius: 6px; overflow: auto; font-size: 0.78rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: 0.8rem; margin: 6px 0 10px; }
+.doc dt { color: var(--muted); } .doc dd { margin: 0; overflow-wrap: anywhere; }
+.doc hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.doc ul.kids { list-style: none; padding: 0; margin: 4px 0 10px; display: flex; flex-direction: column; gap: 4px; }
+.doc ul.kids button { width: 100%; justify-content: flex-start; text-align: left; }
+.status { position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); font-size: 0.72rem; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: 70vw; }
+@media (max-width: 720px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  aside { position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 62%; border-left: 0; border-top: 1px solid var(--line); z-index: 2; }
+  .legend { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"><small id="subtitle"></small></h1>
+  <div class="tools">
+    <input id="q" type="search" placeholder="Hledat…" aria-label="Hledat v mapě">
+    <button id="expand" type="button" title="Rozbalit vše">⊕ Vše</button>
+    <button id="collapse" type="button" title="Sbalit na skupiny">⊖ Skupiny</button>
+    <button id="fit" type="button" title="Celá mapa">⤢ Celá</button>
+    <button id="picked" type="button" hidden title="Kopírovat výběr pro Clauda"></button>
+    <button id="theme" type="button" aria-label="Přepnout motiv">◐</button>
+  </div>
+  <ul class="legend" id="legend" aria-label="Legenda"></ul>
+</header>
+<main>
+  <svg id="canvas" role="img" aria-label="Stromová mapa"></svg>
+  <aside id="side" hidden aria-live="polite">
+    <div class="where" id="s-where"></div>
+    <h2 id="s-title"></h2>
+    <div class="acts">
+      <button id="s-play" type="button">▶ Poslechnout</button>
+      <button id="s-pick" type="button" aria-pressed="false">☆ Vybrat</button>
+      <button id="s-preview" type="button" hidden>↗ Náhled stránky</button>
+      <a id="s-link" class="btn" href="#" target="_blank" rel="noopener noreferrer" hidden>Odkaz ↗</a>
+      <button id="s-close" type="button" aria-label="Zavřít detail">✕</button>
+    </div>
+    <div class="doc" id="s-body"></div>
+  </aside>
+  <div class="status" id="status" hidden></div>
+</main>
+
+<script id="map3d-data" type="application/json">__MAP3D_DATA__</script>
+<script id="map3d-server" type="application/json">__MAP3D_SERVER__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script>
+(() => {
+  const DATA = JSON.parse(document.getElementById('map3d-data').textContent);
+  const SRV = (() => { try { return JSON.parse(document.getElementById('map3d-server').textContent); } catch (_) { return null; } })();
+  const STATUS = DATA.statuses || {}, TAGS = DATA.tags || {};
+  const PALETTE = ['#c99700', '#3b82f6', '#8b5cf6', '#ea7a1a', '#22a055', '#0ea5b7', '#db4f9a', '#b8a000', '#14a08c', '#a855f7', '#e05252', '#7aa012'];
+  const status = document.getElementById('status');
+  const say = (t) => { status.hidden = !t; status.textContent = t || ''; };
+  if (!window.d3) { say('Knihovnu d3 se nepodařilo načíst, mapa se nevykreslí.'); return; }
+
+  // ---------- theme ----------
+  const themeBtn = document.getElementById('theme');
+  try { const t = localStorage.getItem('map2d-theme'); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+  themeBtn.addEventListener('click', () => {
+    const dark = getComputedStyle(document.documentElement).colorScheme.includes('dark');
+    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+    try { localStorage.setItem('map2d-theme', document.documentElement.dataset.theme); } catch (_) {}
+  });
+
+  // ---------- data ----------
+  let uid = 0;
+  (function prep(n, color, depth) {
+    n._id = n.id != null ? String(n.id) : 'n' + (uid++); n._depth = depth;
+    (n.children || []).forEach((c, i) => prep(c, depth === 0 ? (c.color || PALETTE[i % PALETTE.length]) : (c.color || color), depth + 1));
+    n._color = n.color || color || '#c99700';
+  })(DATA.root, null, 0);
+  const byId = new Map(); (function idx(n, path) { byId.set(n._id, { n, path }); (n.children || []).forEach((c) => idx(c, path.concat([n]))); })(DATA.root, []);
+  const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u : null;
+  const leafCount = (n) => (n.children && n.children.length) ? n.children.reduce((a, c) => a + leafCount(c), 0) : 1;
+  document.getElementById('title').insertBefore(document.createTextNode(DATA.title || 'Mapa'), document.getElementById('subtitle'));
+  document.getElementById('subtitle').textContent = [DATA.subtitle, leafCount(DATA.root) + ' položek'].filter(Boolean).join(' · ');
+  const legend = document.getElementById('legend');
+  const usedS = new Set(), usedT = new Set(); for (const { n } of byId.values()) { usedS.add(n.status); usedT.add(n.tag); }
+  for (const [k, s] of Object.entries(STATUS).filter(([k]) => usedS.has(k))) { const li = document.createElement('li'); li.className = 'chip'; const i = document.createElement('i'); i.style.background = s.dashed ? 'transparent' : s.color; i.style.border = '1px ' + (s.dashed ? 'dashed ' : 'solid ') + s.color; li.append(i, document.createTextNode(s.label || k)); legend.appendChild(li); }
+  for (const [k, s] of Object.entries(TAGS).filter(([k]) => usedT.has(k))) { const li = document.createElement('li'); li.className = 'chip'; li.style.borderColor = s.color; li.textContent = s.label || k; legend.appendChild(li); }
+
+  // ---------- tree ----------
+  const CW = 250, CH = 40, DX = 300, DY = 50;
+  const root = d3.hierarchy(DATA.root, (d) => d.children);
+  root.each((d) => { d.id = d.data._id; });
+  const total = root.leaves().length;
+  const ALL = new Map(root.descendants().map((d) => [d.data._id, d])); // every node, also while hidden in a closed group
+  function openPath(id) { const d = ALL.get(id); if (!d) return; for (let a = d.parent; a; a = a.parent) if (a._kids) { a.children = a._kids; a._kids = null; } }
+  root.descendants().forEach((d) => { if (d.depth >= (total <= 60 ? 9 : 1) && d.children) { d._kids = d.children; d.children = null; } });
+  const svg = d3.select('#canvas'), g = svg.append('g'), gEdges = g.append('g'), gRel = g.append('g'), gNodes = g.append('g');
+  const zoom = d3.zoom().scaleExtent([0.15, 2.5]).on('zoom', (e) => g.attr('transform', e.transform));
+  svg.call(zoom).on('dblclick.zoom', null);
+  const SEL = new Set(); let current = null, hits = new Set();
+  function trunc(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function toggle(d) { if (d.children) { d._kids = d.children; d.children = null; } else if (d._kids) { d.children = d._kids; d._kids = null; } render(d); }
+  function render(src) {
+    d3.tree().nodeSize([DY, DX])(root);
+    const nodes = root.descendants(), edges = root.links();
+    gEdges.selectAll('path.edge').data(edges, (l) => l.target.id).join('path').attr('class', 'edge')
+      .attr('d', (l) => `M${l.source.y + CW},${l.source.x}C${l.source.y + CW + 30},${l.source.x} ${l.target.y - 30},${l.target.x} ${l.target.y},${l.target.x}`);
+    const pos = new Map(nodes.map((d) => [d.id, d]));
+    // relations of the selected card only: a big library has hundreds and they would hide the tree
+    const rels = current == null ? [] : (DATA.links || []).filter(([a, b]) => (String(a) === current || String(b) === current) && pos.has(String(a)) && pos.has(String(b)) && a !== b);
+    gRel.selectAll('path.rel').data(rels, (r) => r[0] + '>' + r[1]).join('path').attr('class', 'rel').attr('d', ([a, b]) => {
+      const p = pos.get(String(a)), q = pos.get(String(b)); const x1 = p.y + CW / 2, y1 = p.x, x2 = q.y + CW / 2, y2 = q.x; const bend = Math.max(60, Math.abs(y2 - y1) * 0.4);
+      return `M${x1 + CW / 2},${y1}C${x1 + CW / 2 + bend},${y1} ${x2 + CW / 2 + bend},${y2} ${x2 + CW / 2},${y2}`;
+    });
+    const node = gNodes.selectAll('g.node').data(nodes, (d) => d.id).join((enter) => {
+      const e = enter.append('g').attr('class', 'node').attr('tabindex', 0).attr('role', 'button');
+      e.append('rect').attr('class', 'card').attr('width', CW).attr('height', CH).attr('y', -CH / 2).attr('rx', 8);
+      e.append('rect').attr('class', 'bar').attr('width', 5).attr('height', CH - 10).attr('y', -CH / 2 + 5).attr('x', 5).attr('rx', 2);
+      e.append('text').attr('class', 'ttl').attr('x', 16).attr('y', -3);
+      e.append('text').attr('class', 'sub').attr('x', 16).attr('y', 12);
+      e.append('text').attr('class', 'star').attr('x', CW - 16).attr('y', -4).attr('text-anchor', 'middle');
+      const t = e.append('g').attr('class', 'tog').attr('transform', `translate(${CW + 2},-10)`);
+      t.append('rect').attr('width', 34).attr('height', 20).attr('rx', 10);
+      t.append('text').attr('x', 17).attr('y', 14).attr('text-anchor', 'middle');
+      e.on('click', (ev, d) => { if (ev.target.closest('.tog')) toggle(d); else show(d.data._id); });
+      e.on('keydown', (ev, d) => { if (ev.key === 'Enter') show(d.data._id); if (ev.key === ' ') { ev.preventDefault(); if (d.children || d._kids) toggle(d); } });
+      return e;
+    });
+    node.attr('transform', (d) => `translate(${d.y},${d.x})`)
+      .classed('sel', (d) => current === d.data._id).classed('hit', (d) => hits.has(d.data._id))
+      .attr('aria-label', (d) => d.data.title);
+    node.select('rect.card').attr('stroke', (d) => d.data._color)
+      .attr('stroke-dasharray', (d) => (STATUS[d.data.status] || {}).dashed ? '6 4' : null);
+    node.select('rect.bar').attr('fill', (d) => (STATUS[d.data.status] || {}).color || d.data._color);
+    node.select('text.ttl').text((d) => trunc(d.data.title, 30));
+    node.select('text.sub').text((d) => trunc([TAGS[d.data.tag] && TAGS[d.data.tag].label, (d.children || d._kids) ? leafCount(d.data) + ' položek' : d.data.meta || d.data.body].filter(Boolean).join(' · '), 40));
+    node.select('text.star').text((d) => SEL.has(d.data._id) ? '★' : '');
+    node.select('g.tog').attr('display', (d) => (d.children || d._kids) ? null : 'none')
+      .select('text').text((d) => d.children ? '−' : '+' + (d._kids ? d._kids.length : ''));
+    if (src === 'fit') fit();
+  }
+  function fit() {
+    const b = g.node().getBBox(), w = svg.node().clientWidth, h = svg.node().clientHeight;
+    if (!b.width || !w) return;
+    const k = Math.min(1.2, 0.92 / Math.max(b.width / w, b.height / h));
+    svg.transition().duration(350).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * (b.x + b.width / 2), h / 2 - k * (b.y + b.height / 2)).scale(k));
+  }
+  function reveal(id) { // expand the path to a node and centre it
+    openPath(id); render(); const d = ALL.get(id);
+    if (!d || d.x == null) return; const w = svg.node().clientWidth, h = svg.node().clientHeight, k = Math.max(0.7, d3.zoomTransform(svg.node()).k);
+    svg.transition().duration(350).call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * (d.y + CW / 2), h / 2 - k * d.x).scale(k));
+  }
+
+  // ---------- detail ----------
+  const side = document.getElementById('side'), sBody = document.getElementById('s-body'), sPick = document.getElementById('s-pick'), sPrev = document.getElementById('s-preview'), sLink = document.getElementById('s-link'), sPlay = document.getElementById('s-play');
+  function imgSrc(ref) {
+    ref = String(ref || ''); if (/^data:image\//i.test(ref)) return ref;
+    if (SRV && (/^https?:\/\//i.test(ref) || /^file:\//i.test(ref))) return SRV.base + '/api/img?m=' + encodeURIComponent(SRV.map) + '&w=900&u=' + encodeURIComponent(ref);
+    return /^https?:\/\//i.test(ref) ? ref : null;
+  }
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+  function show(id) {
+    const e = byId.get(id); if (!e) return; const n = e.n; current = id; stopSpeech();
+    document.getElementById('s-where').textContent = e.path.slice(1).map((x) => x.title).join(' › ');
+    document.getElementById('s-title').textContent = n.title;
+    sBody.textContent = '';
+    const chips = el('div'); chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px';
+    if (STATUS[n.status]) { const c = el('span', STATUS[n.status].label, 'chip'); c.style.borderColor = STATUS[n.status].color; chips.append(c); }
+    if (TAGS[n.tag]) { const c = el('span', TAGS[n.tag].label, 'chip'); c.style.borderColor = TAGS[n.tag].color; chips.append(c); }
+    if (chips.childNodes.length) sBody.append(chips);
+    const im = n.image ? imgSrc(n.image) : null; if (im) { const i = el('img'); i.alt = ''; i.src = im; i.onerror = () => i.remove(); sBody.append(i); }
+    if (n.body) sBody.append(el('p', n.body));
+    if (Array.isArray(n.fields) && n.fields.length) { const dl = el('dl'); for (const [k, v] of n.fields) dl.append(el('dt', k), el('dd', v)); sBody.append(dl); }
+    if (n.detail) { sBody.append(el('hr')); for (const para of String(n.detail).split(/\n\s*\n/)) { const h = /^#{1,3}\s+/.exec(para); sBody.append(h ? el('h4', para.slice(h[0].length)) : el('p', para, 'detail')); } }
+    if (n.children && n.children.length) {
+      sBody.append(el('h5', n.children.length + ' položek')); const ul = el('ul', null, 'kids');
+      for (const c of n.children.slice(0, 200)) { const li = el('li'); const b = el('button', (SEL.has(c._id) ? '★ ' : '') + c.title); b.type = 'button'; b.addEventListener('click', () => { reveal(c._id); show(c._id); }); li.append(b); ul.append(li); }
+      sBody.append(ul);
+    }
+    if (n.meta) sBody.append(el('p', n.meta, 'meta'));
+    const rel = (DATA.links || []).filter((l) => String(l[0]) === id || String(l[1]) === id).map((l) => String(l[0]) === id ? String(l[1]) : String(l[0])).filter((x) => byId.has(x));
+    if (rel.length) { sBody.append(el('h5', 'Souvisí')); const ul = el('ul', null, 'kids'); for (const r of rel) { const li = el('li'); const b = el('button', '↔ ' + byId.get(r).n.title); b.type = 'button'; b.addEventListener('click', () => { reveal(r); show(r); }); li.append(b); ul.append(li); } sBody.append(ul); }
+    const u = safeUrl(n.url); sLink.hidden = !u; if (u) sLink.href = u; sPrev.hidden = !(SRV && u);
+    pickUi(); side.hidden = false; side.scrollTop = 0; render();
+  }
+  document.getElementById('s-close').addEventListener('click', () => { side.hidden = true; current = null; stopSpeech(); render(); });
+
+  // ---------- page preview (served maps only) ----------
+  sPrev.addEventListener('click', async () => {
+    const n = byId.get(current).n, u = safeUrl(n.url); if (!SRV || !u) return;
+    sBody.textContent = ''; sBody.append(el('p', 'Načítám náhled stránky…', 'meta'));
+    try {
+      const r = await fetch(SRV.base + '/api/preview?m=' + encodeURIComponent(SRV.map) + '&u=' + encodeURIComponent(u)); const p = await r.json();
+      if (!r.ok || p.error) throw new Error(p.error || r.status);
+      sBody.textContent = ''; sBody.append(el('p', p.site || u, 'meta'), el('h3', p.title || u));
+      const im = p.image ? imgSrc(p.image) : null; if (im) { const i = el('img'); i.alt = ''; i.src = im; i.onerror = () => i.remove(); sBody.append(i); }
+      if (p.description) sBody.append(el('p', p.description, 'detail'));
+      for (const b of p.blocks || []) sBody.append(b.pre ? el('pre', b.t) : b.h ? el(b.h === 1 ? 'h3' : b.h === 2 ? 'h4' : 'h5', b.t) : el('p', b.t));
+      const back = el('button', '◂ Zpět na detail'); back.type = 'button'; back.addEventListener('click', () => show(current)); sBody.append(back);
+      speechText = [p.title, p.description].concat((p.blocks || []).filter((b) => !b.pre).map((b) => b.t)).filter(Boolean).join('. ');
+    } catch (e) { sBody.textContent = ''; sBody.append(el('p', 'Náhled se nepodařil: ' + e.message, 'meta')); }
+  });
+
+  // ---------- selection: server when served, otherwise this browser, copied for Claude ----------
+  const pickedBtn = document.getElementById('picked');
+  const LS = 'map2d-sel:' + (DATA.title || '');
+  function pickUi() {
+    const on = current != null && SEL.has(current); sPick.textContent = on ? '★ Vybráno' : '☆ Vybrat'; sPick.setAttribute('aria-pressed', String(on));
+    pickedBtn.hidden = !SEL.size; pickedBtn.textContent = '★ ' + SEL.size + (SRV ? ' vybráno' : ' · kopírovat');
+  }
+  function saveLocal() { try { localStorage.setItem(LS, JSON.stringify([...SEL])); } catch (_) {} }
+  if (SRV) fetch(SRV.base + '/api/selection?m=' + encodeURIComponent(SRV.map), { cache: 'no-store' }).then((r) => r.json()).then((j) => { (j.ids || []).forEach((i) => SEL.add(String(i))); pickUi(); render(); }).catch(() => {});
+  else { try { JSON.parse(localStorage.getItem(LS) || '[]').forEach((i) => SEL.add(String(i))); } catch (_) {} }
+  sPick.addEventListener('click', async () => {
+    if (current == null) return; const id = current, on = !SEL.has(id);
+    if (on) SEL.add(id); else SEL.delete(id); pickUi(); render();
+    if (SRV) { try { const r = await fetch(SRV.base + '/api/selection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ map: SRV.map, id, on }) }); const j = await r.json(); SEL.clear(); (j.ids || []).forEach((i) => SEL.add(String(i))); pickUi(); render(); } catch (_) {} }
+    else saveLocal();
+  });
+  pickedBtn.addEventListener('click', async () => {
+    const items = [...SEL].filter((i) => byId.has(i)).map((i) => ({ id: i, title: byId.get(i).n.title, group: byId.get(i).path.slice(1).map((x) => x.title).join(' > ') }));
+    const text = JSON.stringify({ map: DATA.title, selected: items }, null, 1);
+    try { await navigator.clipboard.writeText(text); say('Výběr je ve schránce: vlož ho Claudovi.'); }
+    catch (_) { say('Schránka nejde; výběr: ' + items.map((x) => x.id).join(', ')); }
+    setTimeout(() => say(''), 5000);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if ((e.key === 's' || e.key === 'S') && current != null) sPick.click();
+    if ((e.key === 'p' || e.key === 'P') && current != null) sPlay.click();
+    if (e.key === 'Escape') document.getElementById('s-close').click();
+  });
+
+  // ---------- listen ----------
+  let speechText = '', audio = null, seq = 0;
+  function stopSpeech() { seq++; if (audio) { audio.pause(); audio = null; } if (window.speechSynthesis) speechSynthesis.cancel(); sPlay.textContent = '▶ Poslechnout'; speechText = ''; }
+  function nodeSpeech(n) {
+    const parts = [n.title, STATUS[n.status] && STATUS[n.status].label, TAGS[n.tag] && TAGS[n.tag].label, n.body];
+    for (const [k, v] of Array.isArray(n.fields) ? n.fields : []) if (!/^(cesta|soubor|path)$/i.test(k)) parts.push(k + ': ' + v);
+    if (n.detail) parts.push(String(n.detail).replace(/^#{1,3}\s+/gm, ''));
+    if (n.children && n.children.length) parts.push('Obsahuje ' + n.children.length + ' položek: ' + n.children.slice(0, 10).map((c) => c.title).join(', '));
+    return parts.filter(Boolean).map((x) => String(x).trim()).map((x) => /[.!?…:]$/.test(x) ? x : x + '.').join(' ');
+  }
+  function chunks(text) { const out = []; let cur = ''; for (const s of String(text).replace(/\s+/g, ' ').match(/[^.!?…]+(?:[.!?…]+|$)\s*/g) || []) { if (cur && (cur + s).length > (out.length ? 380 : 170)) { out.push(cur.trim()); cur = ''; } cur += s; } if (cur.trim()) out.push(cur.trim()); return out; }
+  sPlay.addEventListener('click', async () => {
+    if (sPlay.textContent.startsWith('❚❚')) { stopSpeech(); return; }
+    const text = speechText || nodeSpeech(byId.get(current).n); stopSpeech(); const my = seq; sPlay.textContent = '❚❚ Zastavit';
+    for (const c of chunks(text)) {
+      if (my !== seq) return;
+      let done = false;
+      if (SRV) {
+        try {
+          const r = await fetch(SRV.base + '/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: c }) });
+          if (r.ok) { const url = URL.createObjectURL(await r.blob()); if (my !== seq) return; audio = new Audio(url); await new Promise((res) => { audio.onended = res; audio.onerror = res; audio.play().catch(res); }); done = true; }
+        } catch (_) {}
+      }
+      if (!done && window.speechSynthesis) await new Promise((res) => { const u = new SpeechSynthesisUtterance(c); const v = speechSynthesis.getVoices().find((x) => /^cs/i.test(x.lang)); if (v) u.voice = v; u.lang = v ? v.lang : 'cs-CZ'; u.onend = res; u.onerror = res; speechSynthesis.speak(u); });
+    }
+    if (my === seq) sPlay.textContent = '▶ Poslechnout';
+  });
+
+  // ---------- search, expand, fit ----------
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  let qt = null;
+  document.getElementById('q').addEventListener('input', (e) => {
+    clearTimeout(qt); qt = setTimeout(() => {
+      const q = norm(e.target.value.trim()); hits = new Set();
+      if (q.length >= 2) for (const [id, { n }] of byId) if (id !== DATA.root._id && norm([n.title, n.body, n.meta, (n.fields || []).map((f) => f[1]).join(' ')].join(' ')).includes(q)) hits.add(id);
+      if (hits.size && hits.size <= 40) for (const id of hits) openPath(id);
+      say(q.length >= 2 ? hits.size + ' nalezeno' : ''); render(hits.size ? 'fit' : undefined);
+    }, 200);
+  });
+  document.getElementById('expand').addEventListener('click', () => { for (const d of ALL.values()) if (d._kids) { d.children = d._kids; d._kids = null; } render('fit'); });
+  document.getElementById('collapse').addEventListener('click', () => { for (const d of ALL.values()) { if (d._kids) { d.children = d._kids; d._kids = null; } } for (const d of ALL.values()) if (d.depth >= 1 && d.children) { d._kids = d.children; d.children = null; } render('fit'); });
+  document.getElementById('fit').addEventListener('click', fit);
+  window.addEventListener('resize', () => fit());
+  render('fit');
+  // #<id> in the address opens that card (links from Claude or the 3D map)
+  const fromHash = () => { const id = decodeURIComponent(location.hash.slice(1)); if (id && byId.has(id)) { reveal(id); show(id); } };
+  window.addEventListener('hashchange', fromHash); setTimeout(fromHash, 50);
+  if (/[?&]debug\b/.test(location.search)) window.__map2d = { show, reveal, SEL, render };
+})();
+</script>
+</body>
+</html>

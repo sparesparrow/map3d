@@ -1,0 +1,135 @@
+import json, threading, urllib.parse, urllib.request, urllib.error
+from http.server import ThreadingHTTPServer
+import pytest
+from map3d import core, serve
+
+
+@pytest.fixture(autouse=True)
+def store(tmp_path, monkeypatch):
+    monkeypatch.setattr(core, "STORE", tmp_path / "store")
+    items = [{"id": "can", "title": "Pasivní poslech CAN", "group": "Auto > Sběrnice", "body": "ESP32 jen poslouchá.", "status": "ok"},
+             {"id": "obd", "title": "OBD-II adaptér", "group": "Auto", "status": "ok"},
+             {"id": "hlas", "title": "Hlasové povely", "group": "Hlas"}]
+    core.save("m", core.build_items(items, title="Test", statuses={"ok": {"label": "Testy v CI", "color": "#f2b705"}}))
+
+
+def test_quick_back_and_read():
+    assert serve.command("zpátky", "m", [], None)["action"] == {"type": "back"}
+    r = serve.command("přečti to", "m", [], "can")
+    assert r["say"].startswith("Pasivní poslech CAN. Testy v CI. ESP32 jen poslouchá") and r["action"] is None
+
+
+def test_quick_open_fuzzy_without_diacritics_and_find_anywhere():
+    r = serve.command("otevři auto", "m", [], None)
+    assert r["action"]["type"] == "goto" and r["action"]["open"] is True
+    assert r["action"]["path"][-1].startswith("g-")
+    r = serve.command("najdi poslech can", "m", [], None)
+    assert r["action"]["path"][-1] == "can" and r["action"]["open"] is False
+    assert len(r["action"]["path"]) == 3  # Auto > Sběrnice > can
+
+
+def test_free_question_goes_to_claude(monkeypatch):
+    seen = {}
+    def fake(prompt, timeout=90):
+        seen["p"] = prompt
+        return 'Jasně. {"say": "Máš tu dvě skupiny.", "action": {"type": "select", "id": "obd"}}'
+    monkeypatch.setattr(serve.CLAUDE_WORKER, "ask", fake)
+    r = serve.command("co tu vlastně je?", "m", [], None)
+    assert r["say"] == "Máš tu dvě skupiny." and r["action"]["path"][-1] == "obd"
+    assert "<kontext_mapy>" in seen["p"] and "[obd] OBD-II adaptér" in seen["p"]
+
+
+def test_http_requires_token_and_serves_pages():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    t = serve.token()
+    with pytest.raises(urllib.error.HTTPError):
+        urllib.request.urlopen(base + "/wrong/")
+    inbox = urllib.request.urlopen(f"{base}/{t}/").read().decode()
+    assert 'href="m/m"' in inbox
+    page = urllib.request.urlopen(f"{base}/{t}/m/m").read().decode()
+    assert f'"base": "/{t}"' in page and '"map": "m"' in page
+    page2d = urllib.request.urlopen(f"{base}/{t}/m2d/m").read().decode()
+    assert "d3.min.js" in page2d and '"map": "m"' in page2d and 'href="m2d/m"' in inbox
+    req = urllib.request.Request(f"{base}/{t}/api/command", data=json.dumps({"text": "zpět", "map": "m"}).encode(), method="POST")
+    assert json.loads(urllib.request.urlopen(req).read())["action"]["type"] == "back"
+    serve.set_latest("m")
+    assert json.loads(urllib.request.urlopen(f"{base}/{t}/latest").read())["name"] == "m"
+    srv.shutdown()
+
+
+def test_tts_is_cached(monkeypatch):
+    calls = []
+    monkeypatch.setattr(serve, "_tts_uncached", lambda t: calls.append(t) or b"mp3")
+    serve._TTS_CACHE.clear()
+    assert serve.tts("Ahoj.") == b"mp3" and serve.tts(" Ahoj. ") == b"mp3" and calls == ["Ahoj."]
+
+
+# ---------------------------------------------------------------- previews and images
+
+PAGE = """<html><head><title>Ignored</title><meta property="og:title" content="Strana &amp; test">
+<meta name="description" content="Popis stránky."><meta property="og:image" content="/img/og.png">
+<script>var x = "<p>no</p>";</script><style>p{}</style></head><body><nav><a>Menu</a></nav>
+<main><h1>Nadpis</h1><p>První   odstavec
+textu.</p><ul><li>Bod jedna</li></ul><pre>kód  zachovat</pre></main><footer>pata</footer></body></html>"""
+
+
+def test_extract_page_reads_main_text_and_meta():
+    p = serve.extract_page(PAGE, "https://ex.org/a/b")
+    assert p["title"] == "Strana & test" and p["description"] == "Popis stránky."
+    assert p["image"] == "https://ex.org/img/og.png"
+    assert p["blocks"][0] == {"h": 1, "t": "Nadpis"}
+    texts = [b["t"] for b in p["blocks"]]
+    assert "První odstavec textu." in texts and "• Bod jedna" in texts and "kód  zachovat" in texts
+    assert not any("Menu" in t or "pata" in t or "no" == t for t in texts)
+
+
+def test_markdown_blocks_for_readmes():
+    b = serve.markdown_blocks("# Titul\n\nText *důležitý* a [odkaz](https://x).\n\n- jedna\n- dvě\n\n```\nkód\n```\n<img src=x>")
+    assert b[0] == {"h": 1, "t": "Titul"} and {"h": 0, "t": "Text důležitý a odkaz."} in b
+    assert {"h": 0, "t": "• jedna"} in b and {"h": 0, "t": "kód", "pre": True} in b
+    t = serve.markdown_blocks("| Část | Kde |\n|---|:--:|\n| Kód | `apps/` |")
+    assert t == [{"h": 0, "t": "• Část · Kde"}, {"h": 0, "t": "• Kód · apps/"}]
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:8765/", "http://localhost/x", "http://[::1]/", "http://169.254.169.254/latest",
+                                 "ftp://example.com/", "file:///etc/passwd"])
+def test_public_url_guard(url):
+    with pytest.raises(ValueError):
+        serve.check_public_url(url)
+
+
+def test_preview_and_image_only_for_urls_in_the_map(tmp_path, monkeypatch):
+    pic = tmp_path / "p.png"
+    pic.write_bytes(b"\x89PNG\r\n\x1a\nxx")
+    core.save("rich", core.build_items([{"id": "a", "title": "A", "url": "https://ex.org/a", "image": "file:" + str(pic)}], title="R"))
+    monkeypatch.setattr(serve, "fetch_preview", lambda u: {"url": u, "title": "T", "blocks": []})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}/{serve.token()}"
+    q = lambda u: urllib.parse.quote(u, safe="")
+    assert json.loads(urllib.request.urlopen(f"{base}/api/preview?m=rich&u={q('https://ex.org/a')}").read())["title"] == "T"
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/api/preview?m=rich&u={q('https://evil.org/')}")
+    assert e.value.code == 403
+    r = urllib.request.urlopen(f"{base}/api/img?m=rich&u={q('file:' + str(pic))}")
+    assert r.headers["Content-Type"].startswith("image/") and r.read().startswith(b"\x89PNG")
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/api/img?m=rich&u={q('file:/etc/passwd')}")
+    assert e.value.code == 403
+    srv.shutdown()
+
+
+def test_pick_by_voice_and_http_selection():
+    r = serve.command("označ to", "m", [], "can")
+    assert r["action"] == {"type": "selection", "ids": ["can"]} and "vybráno 1" in r["say"]
+    assert serve.command("odeber z výběru", "m", [], "can")["action"]["ids"] == []
+    assert serve.command("označ", "m", [], None)["action"] is None
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}/{serve.token()}"
+    req = urllib.request.Request(f"{base}/api/selection", data=json.dumps({"map": "m", "id": "obd", "on": True}).encode(), method="POST")
+    assert json.loads(urllib.request.urlopen(req).read())["ids"] == ["obd"]
+    assert json.loads(urllib.request.urlopen(f"{base}/api/selection?m=m").read())["ids"] == ["obd"]
+    srv.shutdown()

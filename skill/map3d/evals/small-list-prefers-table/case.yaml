@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: small-list-prefers-table
+expected_outcome: |
+  Because six items are too few for a 3D map to help, the answer briefly says so and offers a table or plain list, while still building the 3D map since the user asked for it explicitly.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: issue-stream-append
+expected_outcome: |
+  Two batches go into the same map name: the second batch uses map_categories (or reads the stored map) first, reuses existing group names, appends with append=true, and gives each issue a stable id (its number) and its URL.

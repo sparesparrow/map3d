@@ -1,0 +1,44 @@
+# Changelog
+
+## 0.1.0 (planned)
+
+First release. Not yet tagged: the release checklist below must pass first.
+
+### Maps
+- Builders for folder trees (`map_directory`), GitHub accounts (`map_github`), already categorised items and
+  streams (`map_items`, `map_categories`, append mode) and mcp-prompts libraries (`map_prompts`).
+- Prompt maps: group by subject (`categories`) or by install profile (`group_by=profile`); links between prompts
+  that mention each other; prompts in no profile drawn dashed.
+- Rich items: `image` (thumbnail), `detail` (long text, Markdown) and `fields` (key/value rows). Directory and
+  GitHub maps fill them in (sizes, dates, language, stars, Open Graph image).
+
+### 3D viewer (WebXR, Meta Quest)
+- Reader card for the selected panel: full text, fields, scrolling with the thumbstick, grip to move it.
+- Listen: chunked TTS (server ElevenLabs or `speechSynthesis`), pause and resume, A button on the Quest.
+- Page preview for links: GitHub README or issue with comments, readable page text, or a full-page screenshot.
+- ☆ picks: pick panels or whole columns; `map_selection` returns them as an mcp-prompts profile snippet.
+- Voice: spoken questions, quick commands (open, back, pick, unpick).
+
+### 2D maps
+- `engine/map2d.html`: collapsible d3 tree with search, detail aside, relations, listen and picks.
+- Settings (`map_config`, `python3 -m map3d.cli config`): `two_d` writes a 2D page next to every map;
+  `artifact` = `none|2d|3d|both` writes an artifact-ready copy to publish on claude.ai.
+
+### Server
+- Quest inbox over adb (:8791) and LAN https (:8792, secret path).
+- Image proxy, previews and screenshots only for URLs stored in the map; private, loopback and link-local
+  addresses blocked, also after redirects; disk cache for remote images.
+
+## Release checklist for 0.1.0
+
+1. [ ] Test on a real Quest: WebXR session over LAN https (self-signed certificate, secure context),
+       reader card scrolling and grip, listen with A, picks, microphone for voice questions.
+2. [ ] Fix whatever step 1 finds; add a test for each fix.
+3. [ ] `mcp/.venv/bin/python -m pytest -q tests` green.
+4. [ ] Run the skill evals in `skill/map3d/evals/` (four cases) and add one for prompt maps and picks.
+5. [ ] Reconnect the `map3d` MCP server and build `prompts-subject` and `prompts-profile` through the new tools.
+6. [ ] Add install notes to the README: requirements (Python 3, tested on 3.13.5; `mcp` package, `gh`, Chromium for
+       screenshots, optional Pillow), MCP registration, skill symlink.
+7. [ ] Add a LICENSE.
+8. [ ] Move this section's heading to `## 0.1.0 (YYYY-MM-DD)`, tag `v0.1.0`, publish the GitHub release
+       with these notes.

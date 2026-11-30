@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: thoughts-dictated-czech
+expected_outcome: |
+  A map3d map built with map_items (or the CLI) holding all 15 ideas as separate items in 4 to 9 topic groups named in Czech (for example campaign, hardware, software, voice, business), with an HTML page path reported and a short Czech summary of the groups.

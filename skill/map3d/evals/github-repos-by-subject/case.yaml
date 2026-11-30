@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: github-repos-by-subject
+expected_outcome: |
+  Uses gh to list the signed-in user's repositories, notices that language grouping is not wanted, categorises repos by subject itself (map_items) or by topics when every repo has topics, keeps repo URLs and an activity status, and reports the HTML path.
