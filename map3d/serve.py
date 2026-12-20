@@ -11,8 +11,10 @@ Two listeners, both under a secret path /<token>/:
                           accept the warning once in Quest Browser; https makes WebXR and the mic work)
 Pages:  /<token>/  inbox: lists the maps and jumps to each newly sent one by itself (bookmark it once)
         /<token>/m/NAME  a map, with voice enabled; /<token>/m2d/NAME the same map as a classic 2D tree
+        /<token>/wifi    live Wi-Fi signal and through-wall motion around the measuring radio (map3d/wifi.py)
 API:    /<token>/latest, POST /<token>/api/tts {text}, POST /<token>/api/ask (audio body),
         POST /<token>/api/command {text, map, view, node}
+        GET /<token>/api/wifi                 the live Wi-Fi snapshot the /wifi page polls
         GET /<token>/api/selection?m=MAP, POST {map, id, on}   the panels picked with ★ (read back by map_selection)
         GET /<token>/api/img?m=MAP&u=URL      an image the map names (http(s) or file:), resized; proxied so
                                               WebGL can use it (no CORS) and local files stay local
@@ -51,7 +53,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import urllib.request
 
-from . import core
+from . import core, wifi
 
 HTTP_PORT = int(os.environ.get("MAP3D_HTTP_PORT", 8791))
 HTTPS_PORT = int(os.environ.get("MAP3D_HTTPS_PORT", 8792))
@@ -799,7 +801,7 @@ INBOX = """<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name
 <title>map3d</title><style>body{background:#0a0907;color:#ece6d4;font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px 16px}
 h1{font-size:1.4rem;margin:0 0 4px}p{color:#a39b86;margin:0 0 20px}a{color:#f2b705;font-size:1.2rem;text-decoration:none}
 li{margin:10px 0;list-style:none}ul{padding:0}small{color:#a39b86;display:block}</style></head><body>
-<h1>map3d</h1><p>Nové mapy se tu otevřou samy. Tuhle stránku si ulož do záložek.</p><ul>__LIST__</ul>
+<h1>map3d</h1><p>Nové mapy se tu otevřou samy. Tuhle stránku si ulož do záložek.</p><a href="wifi">Wi-Fi signál a pohyb, živě</a><ul>__LIST__</ul>
 <script>let seq=__SEQ__;setInterval(async()=>{try{const r=await fetch('latest',{cache:'no-store'});const j=await r.json();
 if(j.seq>seq&&j.name){location.href='m/'+encodeURIComponent(j.name)}}catch(e){}},3000)</script></body></html>"""
 
@@ -841,6 +843,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, page.encode(), "text/html; charset=utf-8")
         if r == "latest":
             return self._json(latest())
+        if r == "wifi":
+            cfg = {"base": "/" + token(), "map": "wifi", "seq": latest().get("seq", 0)}
+            return self._send(200, core.render_html(wifi.sampler().snapshot(), server=cfg, engine=wifi.ENGINE).encode(), "text/html; charset=utf-8")
+        if r == "api/wifi":
+            return self._json(wifi.sampler().snapshot())
         if r.startswith("m2d/"):
             name = unquote(r[4:])
             try:
