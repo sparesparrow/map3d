@@ -8,6 +8,8 @@
   python3 -m map3d.cli items NAME FILE.json [--append] [--title T] [--subtitle S]   (FILE '-' = stdin;
         JSON is a list of items or {"items": [...], "statuses": {...}, "tags": {...}, "links": [...]})
   python3 -m map3d.cli categories NAME     (group paths of a stored map, before appending a stream batch)
+  python3 -m map3d.cli wifi [--source auto|adb:SERIAL|iwlist:IFACE] [--seconds 20] [--name wifi]
+        (access points by band, motion from RSSI variance; live 3D view: map3d.serve, page /<token>/wifi)
   python3 -m map3d.cli list
   python3 -m map3d.serve send NAME | start | stop | status    (Quest delivery and voice, see map3d/serve.py)
 Run from /root/map3d (or set PYTHONPATH). Prints a JSON result with the html path.
@@ -43,6 +45,8 @@ def main(argv=None) -> int:
     pr.add_argument("--extra-dir", action="append", default=[])
     se = sub.add_parser("selection"); se.add_argument("name"); se.add_argument("--clear", action="store_true")
     cf = sub.add_parser("config"); cf.add_argument("key", nargs="?"); cf.add_argument("value", nargs="?")
+    w = sub.add_parser("wifi"); w.add_argument("--source", default="auto"); w.add_argument("--seconds", type=float, default=20)
+    w.add_argument("--name", default="wifi")
     sub.add_parser("list")
     a = ap.parse_args(argv)
     if a.cmd == "dir":
@@ -74,6 +78,9 @@ def main(argv=None) -> int:
             core.clear_selection(a.name)
     elif a.cmd == "config":
         res = core.set_config(a.key, a.value) if a.key and a.value is not None else core.get_config()
+    elif a.cmd == "wifi":
+        from . import wifi
+        res = core.save(a.name, wifi.build_wifi(wifi.collect(a.source, a.seconds)))
     else:
         res = core.list_maps()
     print(json.dumps(res, ensure_ascii=False, indent=1))

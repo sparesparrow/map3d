@@ -5,6 +5,7 @@
 First release. Not yet tagged: the release checklist below must pass first.
 
 ### Maps
+- Live Wi-Fi layer (`/<token>/wifi`, `map3d.cli wifi`): RSSI per access point and through-wall motion from RSSI variance, read by the PICO 4 Ultra's own radio over adb. No CSI yet: sparetools-wifi-sensing has no CSI collector.
 - Builders for folder trees (`map_directory`), GitHub accounts (`map_github`), already categorised items and
   streams (`map_items`, `map_categories`, append mode) and mcp-prompts libraries (`map_prompts`).
 - Prompt maps: group by subject (`categories`) or by install profile (`group_by=profile`); links between prompts
