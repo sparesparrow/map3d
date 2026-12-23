@@ -1,10 +1,12 @@
+import importlib.util
 import json
 import random
 import tracemalloc
+from pathlib import Path
 
 import pytest
 
-from map3d import core, table
+from map3d import cli, core, table
 
 
 def write(tmp_path, name, text, encoding="utf-8"):
@@ -331,3 +333,42 @@ def test_symlink_is_read_by_its_target(tmp_path, link, target, text, columns):
     assert table.rows(data, leaf["id"])
     data["table"]["path"] = path  # a path that became a link after the map was built
     assert table.rows(data, leaf["id"])
+
+
+def mcp_server():
+    spec = importlib.util.spec_from_file_location("map3d_mcp", Path(__file__).resolve().parent.parent / "mcp" / "server.py")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except ImportError:
+        pytest.skip("the mcp package is not installed")
+    return module
+
+
+@pytest.mark.parametrize("by,group_by", [([], ["stav", "kraj"]), (["--by", "kraj"], ["kraj"]),
+                                         (["--by", "stav", "kraj"], ["stav", "kraj"]), (["--by"], [])])
+def test_cli_saves_a_table_page(capsys, monkeypatch, tmp_path, by, group_by):
+    monkeypatch.setattr(core, "STORE", tmp_path / "store")
+    cli.main(["table", "t", write(tmp_path, "o.csv", ORDERS), "--title", "Obj", *by])
+    res = json.loads(capsys.readouterr().out)
+    assert '"kind": "table"' in Path(res["html"]).read_text()
+    data = core.load("t")
+    assert data["title"] == "Obj" and data["table"]["group_by"] == group_by
+
+
+def test_a_table_does_not_take_appended_items(tmp_path):
+    data = table.build_table(write(tmp_path, "o.csv", ORDERS))
+    with pytest.raises(ValueError, match="map_table"):
+        core.build_items([{"title": "x", "group": "g"}], title="T", base=data)
+
+
+def test_mcp_tool_builds_a_table_and_refuses_append(monkeypatch, tmp_path):
+    monkeypatch.setattr(core, "STORE", tmp_path / "store")
+    server = mcp_server()
+    res = json.loads(server.map_table("orders", write(tmp_path, "o.csv", ORDERS), ["stav"]))
+    assert res["name"] == "orders" and "map_send" in res["next"]
+    before = core.load("orders")
+    assert before["kind"] == "table" and before["title"] == "o.csv"
+    with pytest.raises(ValueError, match="map_table"):
+        server.map_items("orders", [{"title": "x"}], append=True)
+    assert core.load("orders") == before

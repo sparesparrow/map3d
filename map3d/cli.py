@@ -12,6 +12,9 @@
         (access points by band, motion from RSSI variance; live 3D view: map3d.serve, page /<token>/wifi)
   python3 -m map3d.cli graph NAME (--src DIR [DIR...] | --file FILE.json | --demo N) [--title T]
         (3D graph: imports between source files, your own {"nodes", "edges"}, or a made-up one to measure the headset)
+  python3 -m map3d.cli table NAME FILE [--by COL[:minute|hour|day|month] ...] [--title T]
+        (large CSV, JSON lines or log: groups in the map, rows read by map3d.serve when a group is opened;
+        without --by the columns are picked, --by with no value puts all rows into one group)
   python3 -m map3d.cli list
   python3 -m map3d.serve send NAME | start | stop | status    (Quest delivery and voice, see map3d/serve.py)
 Run from /root/map3d (or set PYTHONPATH). Prints a JSON result with the html path.
@@ -23,7 +26,7 @@ import json
 import re
 import sys
 
-from . import core, graph
+from . import core, graph, table
 
 
 def _default_name(s: str) -> str:
@@ -52,6 +55,8 @@ def main(argv=None) -> int:
     gr = sub.add_parser("graph"); gr.add_argument("name"); gr.add_argument("--title", default="")
     src = gr.add_mutually_exclusive_group(required=True)
     src.add_argument("--src", nargs="+"); src.add_argument("--file"); src.add_argument("--demo", type=int)
+    t = sub.add_parser("table"); t.add_argument("name"); t.add_argument("file"); t.add_argument("--title", default="")
+    t.add_argument("--by", nargs="*", action="extend")
     sub.add_parser("list")
     a = ap.parse_args(argv)
     if a.cmd == "dir":
@@ -86,6 +91,8 @@ def main(argv=None) -> int:
     elif a.cmd == "graph":
         nodes, edges = (graph.scan_imports(a.src) if a.src else graph.from_file(a.file) if a.file else graph.demo(a.demo))
         res = core.save(a.name, graph.build_graph(nodes, edges, title=a.title or a.name))
+    elif a.cmd == "table":
+        res = core.save(a.name, table.build_table(a.file, a.by, title=a.title))
     elif a.cmd == "wifi":
         from . import wifi
         res = core.save(a.name, wifi.build_wifi(wifi.collect(a.source, a.seconds)))

@@ -1,7 +1,7 @@
 import json, threading, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer
 import pytest
-from map3d import core, serve
+from map3d import core, graph, serve, table
 
 
 @pytest.fixture(autouse=True)
@@ -179,3 +179,79 @@ def test_pick_by_voice_and_http_selection():
     assert json.loads(urllib.request.urlopen(req).read())["ids"] == ["obd"]
     assert json.loads(urllib.request.urlopen(f"{base}/api/selection?m=m").read())["ids"] == ["obd"]
     srv.shutdown()
+
+
+@pytest.fixture
+def api():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(query):
+        url = f"http://127.0.0.1:{srv.server_address[1]}/{serve.token()}/api/rows?{query}"
+        try:
+            with urllib.request.urlopen(url) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    yield get
+    srv.shutdown()
+    srv.server_close()
+
+
+def saved_table(tmp_path):
+    f = tmp_path / "o.csv"
+    f.write_text("stav,cena\nok,1\nne,2\nok,3\n")
+    core.save("t", table.build_table(str(f), ["stav"]))
+    return f, core.load("t")["root"]["children"][0]["id"]
+
+
+def test_rows_of_a_lazy_node(tmp_path, api):
+    _, nid = saved_table(tmp_path)
+    code, body = api(f"m=t&id={urllib.parse.quote(nid)}")
+    assert code == 200 and [c["title"] for c in body["children"]] == ["ok", "ok"]
+    code, body = api(f"m=t&id={urllib.parse.quote(nid + '@1')}")
+    assert code == 200 and [c["id"] for c in body["children"]] == [f"{nid}#3"]
+
+
+def test_rows_query_cannot_name_a_path_or_a_filter(tmp_path, api):
+    _, nid = saved_table(tmp_path)
+    other = tmp_path / "secret.csv"
+    other.write_text("stav,cena\nok,SECRET\n")
+    q = f"m=t&id={urllib.parse.quote(nid)}"
+    extra = urllib.parse.urlencode({"path": str(other), "file": str(other), "where": '[["stav","ne"]]', "limit": "1"})
+    assert api(f"{q}&{extra}") == api(q)
+
+
+def test_rows_not_found(tmp_path, api):
+    f, nid = saved_table(tmp_path)
+    for query in (f"m=nope&id={nid}", "m=../x&id=t:1", "m=t&id=t:99", "m=t"):
+        code, body = api(query)
+        assert code == 404 and body["error"], query
+    f.unlink()
+    code, body = api(f"m=t&id={nid}")
+    assert code == 404 and "o.csv" in body["error"]
+
+
+def test_rows_refused(tmp_path, api):
+    f, nid = saved_table(tmp_path)
+    core.save("g", graph.build_graph(edges=[["a", "b"]]))
+    for query in ("m=m&id=can", "m=g&id=a", "m=t&id=root"):  # tree map, graph map, not a lazy node
+        code, body = api(query)
+        assert code == 422 and body["error"], query
+    f.write_text("stav,cena\njiné,1\n")
+    code, body = api(f"m=t&id={nid}")
+    assert code == 422 and "changed" in body["error"]
+    f.write_bytes(b"\0\1\2")
+    code, body = api(f"m=t&id={nid}")
+    assert code == 422 and "binary" in body["error"]
+
+
+def test_rows_unreadable_file_is_answered(tmp_path, api, monkeypatch):
+    _, nid = saved_table(tmp_path)
+
+    def denied(*a, **kw):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(serve.table, "rows", denied)
+    assert api(f"m=t&id={nid}") == (404, {"error": "denied"})

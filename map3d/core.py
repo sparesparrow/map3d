@@ -325,6 +325,8 @@ def build_items(items: list[dict], title: str, subtitle: str = "", root_title: s
     existing map (append): same group path → same column; an item whose id already exists is replaced."""
     if base and base.get("kind") == "graph":
         raise ValueError("this map is a graph, items cannot be appended to it: build it again with map_graph")
+    if base and base.get("kind") == "table":
+        raise ValueError("this map is a table, items cannot be appended to it: build it again with map_table")
     data = base or {"title": title, "subtitle": subtitle, "root": {"title": root_title or title, "children": []}, "links": []}
     if title:
         data["title"] = title

@@ -15,6 +15,8 @@ Pages:  /<token>/  inbox: lists the maps and jumps to each newly sent one by its
 API:    /<token>/latest, POST /<token>/api/tts {text}, POST /<token>/api/ask (audio body),
         POST /<token>/api/command {text, map, view, node}
         GET /<token>/api/wifi                 the live Wi-Fi snapshot the /wifi page polls
+        GET /<token>/api/rows?m=MAP&id=NODE    the rows of one lazy node of a table map, read from the file the
+                                              map names (nothing else in the query is used)
         GET /<token>/api/selection?m=MAP, POST {map, id, on}   the panels picked with ★ (read back by map_selection)
         GET /<token>/api/img?m=MAP&u=URL      an image the map names (http(s) or file:), resized; proxied so
                                               WebGL can use it (no CORS) and local files stay local
@@ -53,7 +55,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import urllib.request
 
-from . import core, wifi
+from . import core, table, wifi
 
 HTTP_PORT = int(os.environ.get("MAP3D_HTTP_PORT", 8791))
 HTTPS_PORT = int(os.environ.get("MAP3D_HTTPS_PORT", 8792))
@@ -866,6 +868,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, core.render_html(data, server=cfg).encode(), "text/html; charset=utf-8")
         if r in ("api/img", "api/preview", "api/shot"):
             return self._media(r)
+        if r == "api/rows":
+            return self._rows()
         if r == "api/selection":
             name = (parse_qs(urlparse(self.path).query).get("m") or [""])[0]
             try:
@@ -874,6 +878,26 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"no such map", "text/plain")
             return self._json({"ids": core.selected_ids(name)})
         return self._send(404, b"not found", "text/plain")
+
+    def _rows(self):
+        q = parse_qs(urlparse(self.path).query)
+        name, node_id = (q.get("m") or [""])[0], (q.get("id") or [""])[0]
+        try:
+            data = core.load(name)
+        except (FileNotFoundError, ValueError):
+            return self._json({"error": "no such map"}, 404)
+        try:
+            if data.get("kind") != "table":
+                return self._json({"error": "this map is not a table"}, 422)
+            if find_node(data["root"], re.sub(r"@\d{1,12}$", "", node_id))[0] is None:
+                return self._json({"error": "no such node"}, 404)
+            return self._json({"children": table.rows(data, node_id)})
+        except OSError as e:  # the file is gone or cannot be read
+            return self._json({"error": str(e)[:300]}, 404)
+        except ValueError as e:
+            return self._json({"error": str(e)[:300]}, 422)
+        except Exception as e:  # noqa: BLE001 - report to the page, keep serving
+            return self._json({"error": f"{type(e).__name__}: {str(e)[:300]}"}, 500)
 
     def _media(self, r: str):
         q = parse_qs(urlparse(self.path).query)
