@@ -38,7 +38,8 @@ First release. Not yet tagged: the release checklist below must pass first.
 3. [x] `mcp/.venv/bin/python -m pytest -q tests` green.
 4. [ ] Run the skill evals in `skill/map3d/evals/` (`run.sh`, five cases with the new `prompt-map-and-picks`).
        Passed: `prompt-map-and-picks`, `small-list-prefers-table`, `thoughts-dictated-czech`.
-       Left, because they need a full `gh` sign-in: `github-repos-by-subject`, `issue-stream-append`.
+       Left: `github-repos-by-subject` and `issue-stream-append`. They need your `gh` sign-in, which the eval
+       sandbox hides, so give their prompts to a normal Claude session and check the graders by hand.
 5. [ ] Reconnect the `map3d` MCP server and build `prompts-subject` and `prompts-profile` through the new tools.
 6. [x] Add install notes to the README: requirements (Python 3, tested on 3.13.5; `mcp` package, `gh`, Chromium for
        screenshots, optional Pillow), MCP registration, skill symlink.

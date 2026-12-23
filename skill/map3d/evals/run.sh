@@ -2,6 +2,8 @@
 # Run the skill evals against this checkout: skill/map3d/evals/run.sh [CASE-GLOB] [claude plugin eval options]
 # The skill is not a plugin, so this wraps it and the MCP server in a temporary one. Each run is a real claude
 # session on your account. Needs mcp/.venv, and on Linux bubblewrap and socat for the sandboxed Bash tool.
+# github-repos-by-subject and issue-stream-append need your gh sign-in, which the eval sandbox hides: give their
+# prompts to a normal session instead.
 # Results stay in skill/map3d/evals/results/. Set EVAL_PORT to run several of these at once.
 set -euo pipefail
 evals="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
