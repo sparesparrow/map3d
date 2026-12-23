@@ -6,10 +6,12 @@ The map holds only column names, group values, counts and numeric summaries. Its
 from __future__ import annotations
 
 import csv
+import hashlib
+import heapq
 import json
 import math
 import re
-from collections import Counter
+from bisect import bisect_left
 from collections.abc import Iterator
 from datetime import datetime
 from itertools import islice
@@ -24,6 +26,8 @@ MAX_GROUP_NODES = 3000
 MAX_NUMERIC = 8
 SAMPLE_OBJECTS = 200     # JSON lines: columns come from these
 SAMPLE_ROWS = 2000       # default grouping looks at these
+TALLY_TOTAL = 10_000     # group values counted at once, shared by the groups of one level
+LONG_VALUE = 200         # longer values are counted under a digest
 EMPTY = "(prázdné)"
 
 LOG_COLUMNS = ["čas", "úroveň", "vzor", "zpráva"]
@@ -45,7 +49,7 @@ ISO_RE = re.compile(r"(\d{4})-(\d\d)(?:-(\d\d)(?:[T ](\d\d)(?::(\d\d))?)?)?")
 # ---------------------------------------------------------------- reading
 
 def _check_file(path: str) -> Path:
-    p = Path(path).expanduser().resolve()
+    p = _resolve(path)
     size = p.stat().st_size  # FileNotFoundError
     if not p.is_file():
         raise ValueError(f"not a regular file: {p}")
@@ -139,15 +143,21 @@ def _log_records(p: Path) -> Iterator[dict[str, str]]:
                 yield _log_record(line)
 
 
-def _is_log(path: str) -> bool:
-    return Path(path).suffix.lower() not in (".csv", ".tsv", ".jsonl", ".ndjson")
+def _resolve(path: str) -> Path:
+    return Path(path).expanduser().resolve()
+
+
+def _is_log(p: Path) -> bool:
+    """p is resolved: for a symlink the target's suffix says what the file is."""
+    return p.suffix.lower() not in (".csv", ".tsv", ".jsonl", ".ndjson")
 
 
 def read_records(path: str) -> tuple[list[str], Iterator[dict[str, str]]]:
-    """Column names and a stream of rows; the format follows the file suffix (anything unknown is a log)."""
+    """Column names and a stream of rows; the format follows the file suffix (anything unknown is a log).
+    A symlink is followed first, so both come from the target."""
     p = _check_file(path)
     suffix = p.suffix.lower()
-    if _is_log(path):
+    if _is_log(p):
         return list(LOG_COLUMNS), _log_records(p)
     if suffix in (".jsonl", ".ndjson"):
         columns = list(dict.fromkeys(_text(k) for obj in islice(_json_objects(p), SAMPLE_OBJECTS) for k in obj))
@@ -198,7 +208,7 @@ def _value(row: dict, column: str, bucket: str | None) -> str:
 
 
 def _default_group_by(path: str, columns: list[str]) -> list[str]:
-    if _is_log(path):
+    if _is_log(Path(path)):
         return ["úroveň", "vzor"]
     seen: dict[str, set[str] | None] = {c: set() for c in columns}
     for row in islice(read_records(path)[1], SAMPLE_ROWS):
@@ -223,9 +233,78 @@ def _fmt(x: float) -> str:
     return f"{round(x, 4):.15g}"
 
 
+def _key(value: str) -> str:
+    """What a value is counted under: a long one by its start (keeps the order) and a digest."""
+    if len(value) <= LONG_VALUE:
+        return value
+    return f"{value[:LONG_VALUE]}\0{hashlib.blake2b(value.encode(), digest_size=16).hexdigest()}"
+
+
+class _Tally:
+    """Rows per value within one group, in bounded memory.
+
+    Time buckets keep the newest MAX_GROUPS values, whose counts are exact. Other columns are counted until
+    there are over 2 * room values; then the rare ones are dropped (Misra-Gries: a value with more than
+    1/(room+1) of the rows always survives) and the survivors, plus the first MAX_GROUPS values in sort
+    order, are only candidates that recount() has to count again.
+    """
+
+    def __init__(self, bucket: str | None, room: int):
+        self.bucket, self.room = bucket, room
+        self.counts: dict[str, int] = {}
+        self.order: list[str] = []  # buckets: a min-heap of the kept values; else: the smallest values, sorted
+        self.exact = True
+        self.found: dict[str, list] = {}  # key -> [value, rows], filled by recount()
+
+    def add(self, value: str) -> None:
+        key = _key(value)
+        if key != value:
+            self.exact = False  # the value itself has to be read again
+            self.room = min(self.room, 5 * MAX_GROUPS)  # the recount holds whole values: keep few
+        counts, order = self.counts, self.order
+        if self.bucket:
+            if key in counts:
+                counts[key] += 1
+            elif len(order) < MAX_GROUPS:
+                heapq.heappush(order, key)
+                counts[key] = 1
+            elif key > order[0]:
+                del counts[heapq.heapreplace(order, key)]
+                counts[key] = 1
+            return
+        counts[key] = counts.get(key, 0) + 1
+        if len(order) < MAX_GROUPS or key < order[-1]:
+            i = bisect_left(order, key)
+            if i == len(order) or order[i] != key:
+                order.insert(i, key)
+                del order[MAX_GROUPS:]
+        if len(counts) > 2 * self.room:
+            cut = heapq.nlargest(self.room + 1, counts.values())[-1]
+            self.counts = {k: n - cut for k, n in counts.items() if n > cut}
+            self.exact = False
+
+    def candidates(self) -> None:
+        """Before the recount pass: forget the estimates."""
+        self.found = {k: ["", 0] for k in (*self.counts, *self.order)}
+        self.counts, self.order = {}, []
+
+    def recount(self, value: str) -> None:
+        slot = self.found.get(_key(value))
+        if slot:
+            slot[0] = value
+            slot[1] += 1
+
+    def result(self) -> list[tuple[str, int]]:
+        """(value, rows) of the groups to show, in map order."""
+        sizes = {v: n for v, n in self.found.values() if n} if self.found else self.counts
+        if self.bucket:
+            return sorted(sizes.items())
+        return sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_GROUPS]
+
+
 class _Group:
-    def __init__(self, node: dict, tuples: list, level: int):
-        self.node, self.tuples, self.level = node, tuples, level
+    def __init__(self, node: dict, level: int):
+        self.node, self.level = node, level
         self.kids: dict[str, _Group] = {}
         self.other: _Group | None = None
         self.sums: dict[str, list[float]] = {}  # column -> [sum, count, min, max]
@@ -237,86 +316,96 @@ class _Group:
         s[2], s[3] = min(s[2], x), max(s[3], x)
 
 
-def _split(group: _Group, column: str, bucket: str | None, entry: str, where: list) -> list[tuple[str | None, int, list]]:
-    """(value, rows, tuples) of the next level, in map order; value None is "Ostatní"."""
-    by_value: dict[str, list] = {}
-    for key, n in group.tuples:
-        by_value.setdefault(key[group.level], []).append((key, n))
-    size = {v: sum(n for _, n in t) for v, t in by_value.items()}
-    if bucket:
-        order = sorted(by_value)
-        kept, rest = order[-MAX_GROUPS:], order[:-MAX_GROUPS]
-    else:
-        order = sorted(by_value, key=lambda v: (-size[v], v))
-        kept, rest = order[:MAX_GROUPS], order[MAX_GROUPS:]
-    out = [(v, size[v], by_value[v]) for v in kept]
-    if rest:
-        out.append((None, sum(size[v] for v in rest), []))
-    return out
-
-
 def build_table(path: str, group_by: list[str] | None = None, title: str = "") -> dict:
     """Group the rows of a file into a map whose deepest groups are lazy. group_by: up to 3 entries,
     'column' or 'column:minute|hour|day|month'; None picks them, [] puts all rows into one group."""
-    columns, _ = read_records(path)
-    p = Path(path).expanduser().resolve()
+    p = _resolve(path)
+    columns, _ = read_records(str(p))
+    log = _is_log(p)
     group_by = _default_group_by(str(p), columns) if group_by is None else list(group_by)
     if len(group_by) > MAX_LEVELS:
         raise ValueError(f"group_by takes at most {MAX_LEVELS} entries")
     levels = [_parse_entry(e, columns) for e in group_by]
+    title = title or Path(path).name
 
-    # first pass: rows per group value combination, and which columns are numeric
-    counts: Counter = Counter()
-    numeric = {c: False for c in columns}  # None once a value is not a number
-    total = 0
-    for row in read_records(str(p))[1]:
-        total += 1
-        counts[tuple(_value(row, c, b) for c, b in levels)] += 1
-        for c, state in numeric.items():
-            if state is not None and row[c] != "":
-                numeric[c] = None if _number(row[c]) is None else True
-    measured = [c for c in columns if numeric[c]][:MAX_NUMERIC]
-
-    root = _Group({"id": "root", "title": title or p.name, "body": f"{total} řádků", "children": []},
-                  list(counts.items()), 0)
+    root = _Group({"id": "root", "title": title, "children": []}, 0)
     groups: list[_Group] = []
     statuses_used = False
+    total = 0
+    numeric = {c: False for c in columns}  # None once a value is not a number
 
-    def add_group(parent: _Group, name: str, count: int, tuples: list, where: list, extra: dict) -> _Group:
+    def scan(tallies: dict, level: int, recount: bool = False) -> None:
+        """Give every row's value of this level to the tally of its group; the first scan also counts
+        the rows and finds the numeric columns."""
+        nonlocal total
+        first = level == 0 and not recount
+        column, bucket = levels[level] if levels else (None, None)
+        # later scans read as many rows as the first one, so a growing log stays consistent
+        for row in islice(read_records(str(p))[1], None if first else total):
+            if first:
+                total += 1
+                for c, state in numeric.items():
+                    if state is not None and row[c] != "":
+                        numeric[c] = None if _number(row[c]) is None else True
+            group = root
+            for i in range(level):
+                group = group.kids.get(_value(row, *levels[i])) if group else None
+            tally = tallies.get(group)
+            if tally:
+                (tally.recount if recount else tally.add)(_value(row, column, bucket))
+
+    def add_group(parent: _Group, name: str, count: int, where: list, extra: dict) -> _Group:
         node = {"id": f"t:{len(groups) + 1}", "title": name, "body": f"{count} řádků", "_group": True,
                 "lazy": True, "count": count, "where": where, **extra}
         parent.node.setdefault("children", []).append(node)
-        group = _Group(node, tuples, parent.level + 1)
+        group = _Group(node, parent.level + 1)
         groups.append(group)
         return group
 
     if not levels:
-        root.other = add_group(root, "Všechny řádky", total, [], [], {})
-    queue = [(root, [])] if levels else []
-    for parent, where in queue:  # breadth first, so the node budget goes to the upper levels
-        column, bucket = levels[parent.level]
-        entry = group_by[parent.level]
-        parts = _split(parent, column, bucket, entry, where)
-        if not parts or len(groups) + len(parts) > MAX_GROUP_NODES:
-            continue
-        if parent is not root:
-            for k in ("lazy", "count", "where"):
-                del parent.node[k]
-            parent.node["children"] = []
-        kept = [v for v, _, _ in parts if v is not None]
-        for value, count, tuples in parts:
-            if value is None:
-                parent.other = add_group(parent, "Ostatní", count, [], where, {"not": [[entry, kept]]})
+        scan({}, 0)
+        root.other = add_group(root, "Všechny řádky", total, [], {})
+    frontier = [(root, [])] if levels else []
+    for level, ((column, bucket), entry) in enumerate(zip(levels, group_by)):
+        # one level at a time; each split adds a node, so no more groups than the budget has left can split
+        frontier = frontier[:MAX_GROUP_NODES - len(groups)]
+        if not frontier:
+            break
+        room = max(2 * MAX_GROUPS, TALLY_TOTAL // len(frontier))
+        tallies = {group: _Tally(bucket, room) for group, _ in frontier}
+        scan(tallies, level)
+        again = {group: t for group, t in tallies.items() if not t.exact}
+        if again:
+            for t in again.values():
+                t.candidates()
+            scan(again, level, recount=True)
+        below = []
+        for parent, where in frontier:
+            kept = tallies[parent].result()
+            rows_here = total if parent is root else parent.node["count"]
+            rest = rows_here - sum(n for _, n in kept)
+            parts = kept + ([(None, rest)] if rest > 0 else [])
+            if not parts or len(groups) + len(parts) > MAX_GROUP_NODES:
                 continue
-            extra = {}
-            if _is_log(str(p)) and column == "úroveň" and value in LEVEL_STATUSES:
-                extra["status"] = value
-                statuses_used = True
-            path_to = where + [[entry, value]]
-            child = parent.kids[value] = add_group(parent, value[:120] if value.strip() else EMPTY,
-                                                   count, tuples, path_to, extra)
-            if child.level < len(levels):
-                queue.append((child, path_to))
+            if parent is not root:
+                for k in ("lazy", "count", "where"):
+                    del parent.node[k]
+                parent.node["children"] = []
+            for value, count in parts:
+                if value is None:
+                    parent.other = add_group(parent, "Ostatní", count, where, {"not": [[entry, [v for v, _ in kept]]]})
+                    continue
+                extra = {}
+                if log and column == "úroveň" and value in LEVEL_STATUSES:
+                    extra["status"] = value
+                    statuses_used = True
+                path_to = where + [[entry, value]]
+                child = parent.kids[value] = add_group(parent, value[:120] if value.strip() else EMPTY,
+                                                       count, path_to, extra)
+                below.append((child, path_to))
+        frontier = below
+    root.node["body"] = f"{total} řádků"
+    measured = [c for c in columns if numeric[c]][:MAX_NUMERIC]
 
     # second pass: numeric summaries per group (the same number of rows, so a growing log stays consistent)
     if measured:
@@ -343,7 +432,7 @@ def build_table(path: str, group_by: list[str] | None = None, title: str = "") -
             if fields:
                 group.node["fields"] = fields
 
-    return {"title": title or p.name, "subtitle": f"{total} řádků" + (f" · podle {', '.join(group_by)}" if group_by else ""),
+    return {"title": title, "subtitle": f"{total} řádků" + (f" · podle {', '.join(group_by)}" if group_by else ""),
             "kind": "table", "table": {"path": str(p), "columns": columns, "group_by": group_by},
             "statuses": _color_defs(LEVEL_STATUSES, []) if statuses_used else {}, "tags": {},
             "root": root.node, "links": []}
@@ -388,11 +477,12 @@ def rows(data: dict, node_id: str, limit: int = 140) -> list[dict]:
     without = [(*_parse_entry(e, columns), set(v)) for e, v in node.get("not") or []]
     limit = max(1, limit)
     out, matched = [], 0
+    log = _is_log(_resolve(path))
     for number, row in enumerate(records, 1):
         if any(_value(row, c, b) != v for c, b, v in where) or any(_value(row, c, b) in v for c, b, v in without):
             continue
         if offset <= matched < offset + limit:
-            out.append(_row_node(row, columns, f"{base}#{number}", _is_log(path)))
+            out.append(_row_node(row, columns, f"{base}#{number}", log))
         matched += 1
     if not matched and node["count"]:
         raise ValueError(f"the file changed, no rows of this group are left: build the map again ({path})")

@@ -1,4 +1,6 @@
 import json
+import random
+import tracemalloc
 
 import pytest
 
@@ -262,3 +264,70 @@ def test_saved_table_map_renders(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "STORE", tmp_path / "store")
     saved = core.save("t", table.build_table(write(tmp_path, "o.csv", ORDERS)))
     assert core.load("t")["kind"] == "table" and saved["top_level"] == 2
+
+
+def word(i):
+    return "".join("abcdefghij"[int(d)] for d in f"{i:06d}")
+
+
+@pytest.mark.parametrize("name,group_by", [("u.log", None), ("u.csv", ["k"]), ("u.csv", ["j", "k"])])
+def test_build_memory_does_not_grow_with_distinct_values(tmp_path, name, group_by):
+    lines = (f"ERROR job {word(i)} failed" for i in range(60_000)) if name.endswith(".log") else \
+        (f"{word(i)},{i % 3}" for i in range(60_000))
+    path = write(tmp_path, name, ("" if name.endswith(".log") else "k,j\n") + "\n".join(lines) + "\n")
+    tracemalloc.start()
+    try:
+        data = table.build_table(path, group_by)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 12_000_000  # one entry per distinct value would take over 30 MB
+    nested = len(data["table"]["group_by"]) == 2
+    groups = top(data)[0]["children"] if nested else top(data)
+    assert len(groups) == 61 and groups[-1]["title"] == "Ostatní"
+    rows_above = int(top(data)[0]["body"].split()[0]) if nested else 60_000
+    assert sum(g["count"] for g in groups) == rows_above
+
+
+def test_counts_stay_exact_when_values_are_dropped_from_the_tally(tmp_path, monkeypatch):
+    monkeypatch.setattr(table, "TALLY_TOTAL", 1)  # 120 candidates per group
+    heavy = {f"těžká {i}": 500 - i for i in range(5)}
+    values = [f"u{word(i)}" for i in range(2000)]
+    for v, n in heavy.items():  # spread out, and one that only starts late
+        values += [v] * n
+    random.Random(1).shuffle(values)
+    values += ["pozdní"] * 400
+    path = write(tmp_path, "h.csv", "k\n" + "\n".join(values) + "\n")
+    data = table.build_table(path, ["k"])
+    groups = top(data)
+    expected = sorted({**heavy, "pozdní": 400}.items(), key=lambda kv: -kv[1])
+    assert [(g["title"], g["count"]) for g in groups[:6]] == expected
+    assert len(groups) == 61
+    for g in groups:
+        assert len(all_rows(data, g["id"], 1000)) == g["count"]
+    assert sum(g["count"] for g in groups) == len(values)
+
+
+def test_long_values_are_counted_by_digest_and_named_in_full(tmp_path):
+    a, b = "x" * 5000 + "a", "x" * 5000 + "b"
+    data = table.build_table(write(tmp_path, "l.csv", f"k\n{a}\n{b}\n{b}\n"), ["k"])
+    assert [(g["where"], g["count"]) for g in top(data)] == [([["k", b]], 2), ([["k", a]], 1)]
+    assert len(table.rows(data, top(data)[0]["id"])) == 2
+
+
+@pytest.mark.parametrize("link,target,text,columns", [
+    ("s.csv", "blob", "stav\nok\n", ["čas", "úroveň", "vzor", "zpráva"]),
+    ("app.log", "s2.csv", "stav\nok\nok\n", ["stav"]),
+])
+def test_symlink_is_read_by_its_target(tmp_path, link, target, text, columns):
+    write(tmp_path, target, text)
+    (tmp_path / link).symlink_to(tmp_path / target)
+    path = str(tmp_path / link)
+    assert table.read_records(path)[0] == columns
+    data = table.build_table(path)
+    assert data["table"]["path"] == str(tmp_path / target) and data["table"]["columns"] == columns
+    assert data["title"] == link
+    leaf = next(n for n in nodes(data) if n.get("lazy"))
+    assert table.rows(data, leaf["id"])
+    data["table"]["path"] = path  # a path that became a link after the map was built
+    assert table.rows(data, leaf["id"])
