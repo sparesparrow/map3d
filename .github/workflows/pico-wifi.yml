@@ -1,0 +1,124 @@
+name: pico-wifi
+
+# Headless tests of the PICO Wi-Fi map and a debug APK as an artifact. Recipe from pico-saber's ci.yml.
+# Any "ERROR" or "SCRIPT ERROR" line fails the job: Godot can exit 0 after a script error.
+
+on:
+  push:
+    branches: [main]
+    paths: [pico-wifi/**, .github/workflows/pico-wifi.yml]
+  pull_request:
+    paths: [pico-wifi/**, .github/workflows/pico-wifi.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# bash -e -o pipefail on every step: a failing godot in `... | tee log` fails the step.
+defaults:
+  run:
+    shell: bash
+    working-directory: pico-wifi
+
+concurrency:
+  group: pico-wifi-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.6.3
+  OPENXR_VENDORS_VERSION: 5.2.1-stable
+  GODOT: ${{ github.workspace }}/.ci/godot
+  ERRORS: '(^|[[:space:]])(SCRIPT )?ERROR'
+
+jobs:
+  test-and-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot + export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ci/godot
+            ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
+          key: godot-${{ env.GODOT_VERSION }}-linux-templates
+
+      - name: Godot + export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          base=https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable
+          mkdir -p "$(dirname "$GODOT")" && cd "$RUNNER_TEMP"
+          curl -fsSL -o godot.zip "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip && mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 "$GODOT"
+          curl -fsSL -o tpl.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          t=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          mkdir -p "$t" && unzip -q tpl.tpz -d tpl && mv tpl/templates/* "$t/" && rm -rf tpl tpl.tpz godot.zip
+
+      - name: addons/godotopenxrvendors ${{ env.OPENXR_VENDORS_VERSION }}
+        run: |
+          tmp=$(mktemp -d)
+          curl -fsSL -o "$tmp/v.zip" "https://github.com/GodotVR/godot_openxr_vendors/releases/download/${OPENXR_VENDORS_VERSION}/godotopenxrvendorsaddon.zip"
+          unzip -q "$tmp/v.zip" -d "$tmp/x"
+          mkdir -p addons && cp -r "$tmp/x/asset/addons/godotopenxrvendors" addons/
+
+      - name: Import (twice)
+        run: |
+          # 4.6.3 aborts with exit 134 on quit after importing into a fresh .godot; the second run is the real check.
+          "$GODOT" --headless --path . --import > import1.log 2>&1 || echo "first import exited $? (expected on a fresh cache)"
+          "$GODOT" --headless --path . --import 2>&1 | tee import2.log
+          if grep -nE "$ERRORS" import2.log; then echo "::error::import printed ERROR lines"; exit 1; fi
+
+      - name: Tests
+        run: |
+          fail=0
+          for t in tests/*.gd; do
+            echo "::group::$t"
+            code=0
+            timeout 300 "$GODOT" --headless --xr-mode off --path . -s "res://$t" > test.log 2>&1 || code=$?
+            cat test.log
+            echo "::endgroup::"
+            if [ "$code" -ne 0 ]; then echo "::error file=$t::exit code $code"; fail=1; fi
+            if grep -nE "$ERRORS" test.log; then echo "::error file=$t::printed ERROR lines"; fail=1; fi
+          done
+          exit $fail
+
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+
+      - name: Android SDK packages for the Godot gradle template
+        run: |
+          sm=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$sm" --licenses > /dev/null || true
+          b=$(grep -oP "buildTools\s*:\s*'\K[^']+" <(unzip -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip config.gradle))
+          s=$(grep -oP "compileSdk\s*:\s*\K[0-9]+" <(unzip -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip config.gradle))
+          "$sm" "platforms;android-$s" "build-tools;$b" | tail -2
+
+      - name: Export debug APK (PICO 4 Ultra)
+        run: |
+          mkdir -p android/build dist
+          unzip -qo ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip -d android/build
+          touch android/build/.gdignore
+          ks="$RUNNER_TEMP/debug.keystore"
+          keytool -genkeypair -keystore "$ks" -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=wifi-mapa CI debug"
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$ks" GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey \
+                 GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+          "$GODOT" --headless -e --path . --quit > /dev/null 2>&1 || true   # creates editor settings
+          cfg=$(ls ~/.config/godot/editor_settings-*.tres)
+          {
+            echo "export/android/android_sdk_path = \"$ANDROID_HOME\""
+            echo "export/android/java_sdk_path = \"$JAVA_HOME\""
+          } >> "$cfg"
+          "$GODOT" --headless --path . --export-debug "PICO 4 Ultra" dist/wifi-mapa-debug.apk 2>&1 | tee export.log
+          test -s dist/wifi-mapa-debug.apk
+          if grep -nE "$ERRORS" export.log; then echo "::error::export printed ERROR lines"; exit 1; fi
+          cd dist && sha256sum *.apk | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wifi-mapa-debug-apk
+          path: pico-wifi/dist/
+          retention-days: 14
