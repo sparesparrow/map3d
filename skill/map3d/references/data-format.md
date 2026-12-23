@@ -39,6 +39,12 @@ are used but not defined get their key as the label and a palette colour.
  "root": {"title": "…", "children": [ {"id": "…", "title": "…", "children": [ … ]} ]}}
 ```
 
+A table map (`kind: "table"`, built by `map_table`, not by hand) also has `"table": {"path", "columns",
+"group_by"}`, and its deepest groups have no `children`: `"lazy": true`, `"count": <rows>`, and the filter the
+server applies (`"where"`, `"not"`). The 3D page shows `count` on them and asks `GET api/rows?m=NAME&id=ID`
+(`{"children": [...]}`, or `{"error": "<message>"}`) when one is opened; a long group ends in another lazy node
+"+N dalších". The saved file and page hold the path and the group values, but no rows.
+
 Viewer rule for any node: children that have children become columns (titled by that child), and
 leaves share one column ("Ostatní", or the node's own title when it has no sub-groups). A column
 wraps every 7 panels. More than 24 groups, or more panels than fit (168 per view), are folded into

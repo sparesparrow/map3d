@@ -276,3 +276,8 @@ def test_rows_dropped_connection_gets_no_second_response(tmp_path):
     with pytest.raises(BrokenPipeError):
         handler._rows()
     assert sent == [200]
+
+
+def test_voice_open_of_a_lazy_group_asks_the_page_to_open_it(tmp_path):
+    _, nid = saved_table(tmp_path)
+    assert serve.command("otevři ok", "t", [], None)["action"] == {"type": "goto", "path": [nid], "open": True}

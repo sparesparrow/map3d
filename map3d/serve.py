@@ -346,7 +346,7 @@ def command(text: str, map_name: str, view: list[str], node_id: str | None) -> d
             break  # let Claude try
         n, _ = hit
         _, path = find_node(root, n.get("id"))
-        act = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": bool(n.get("children"))}
+        act = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": bool(n.get("children") or n.get("lazy"))}
         return {"heard": text, "say": describe(n, data), "action": act}
     # free question → Claude, with the view as context
     ctx = [f"Mapa: {data.get('title')} ({data.get('subtitle', '')})", f"Aktuální pohled: {view_node.get('title')}"]
@@ -369,7 +369,7 @@ def command(text: str, map_name: str, view: list[str], node_id: str | None) -> d
             if isinstance(a, dict) and a.get("id"):
                 n, path = find_node(root, a["id"])
                 if n is not None:
-                    action = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": a.get("type") == "open" and bool(n.get("children"))}
+                    action = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": a.get("type") == "open" and bool(n.get("children") or n.get("lazy"))}
         except (json.JSONDecodeError, AttributeError):
             pass
     return {"heard": text, "say": say or "Promiň, na to teď nemám odpověď.", "action": action}
