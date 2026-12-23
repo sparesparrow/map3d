@@ -13,6 +13,46 @@ def store(tmp_path, monkeypatch):
     core.save("m", core.build_items(items, title="Test", statuses={"ok": {"label": "Testy v CI", "color": "#f2b705"}}))
 
 
+def fake_adb(monkeypatch, devices, am_out=""):
+    """devices: {serial: (manufacturer, `adb devices -l` tail)}. Returns the adb calls made."""
+    calls = []
+    def run(cmd, **kw):
+        calls.append(cmd)
+        out = ""
+        if cmd[1] == "devices":
+            out = "List of devices attached\n" + "".join(f"{s}\tdevice {tail}\n" for s, (_, tail) in devices.items())
+        elif "getprop" in cmd:
+            out = devices[cmd[2]][0] + "\n"
+        elif "pm" in cmd:
+            out = "package:com.pico.browser.overseas\n"
+        elif "am" in cmd:
+            out = am_out
+        return serve.subprocess.CompletedProcess(cmd, 0, out, "")
+    monkeypatch.setattr(serve.subprocess, "run", run)
+    monkeypatch.setattr(serve, "start", lambda: {"running": True})
+    return calls
+
+
+DEVICES = {"PICO1": ("Pico", "model:A9210"), "Q3": ("Oculus", "model:Quest_3"),
+           "PIX": ("Google", "product:panther model:Pixel_7 device:panther")}
+
+
+def test_send_opens_each_headset_in_its_own_browser(monkeypatch):
+    calls = fake_adb(monkeypatch, DEVICES)
+    r = serve.send("m")
+    assert [(h["serial"], h["kind"], h["opened"]) for h in r["headsets"]] == [("PICO1", "pico", True), ("Q3", "quest", True)]
+    started = {c[2]: c[-1] for c in calls if "am" in c}
+    assert started == {"PICO1": "com.pico.browser.overseas", "Q3": "com.oculus.browser"}
+    assert r["how"] == "Opened on the Pico and the Quest over adb."
+
+
+def test_send_reports_an_intent_nothing_took(monkeypatch):
+    fake_adb(monkeypatch, {"PICO1": DEVICES["PICO1"]}, am_out="Error: Activity not started, unable to resolve Intent")
+    r = serve.send("m")
+    assert r["headsets"][0]["opened"] is False and "unable to resolve" in r["headsets"][0]["detail"]
+    assert r["how"].startswith("No headset opened over adb.")
+
+
 def test_quick_back_and_read():
     assert serve.command("zpátky", "m", [], None)["action"] == {"type": "back"}
     r = serve.command("přečti to", "m", [], "can")

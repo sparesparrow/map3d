@@ -1,4 +1,4 @@
-"""map3d serve: put maps in front of the Quest and talk to them.
+"""map3d serve: put maps in front of the headset (Meta Quest or PICO) and talk to them.
 
   python3 -m map3d.serve start|stop|status        background server (pid in ~/.local/share/map3d/serve/)
   python3 -m map3d.serve send NAME                mark NAME as the newest map, start the server if needed,
@@ -997,33 +997,67 @@ def stop() -> dict:
     return {"stopped": bool(pid)}
 
 
-def quests() -> list[str]:
+QUEST_RE = re.compile(r"(?i)quest|oculus|eureka|hollywood|seacliff|monterey|panther")
+QUEST_BROWSER = "com.oculus.browser"
+PICO_BROWSERS = ("com.pico.browser.overseas", "com.pico.browser")  # global and Chinese PICO OS
+
+
+def _adb(serial: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["adb", "-s", serial, *args], capture_output=True, text=True, timeout=20)
+
+
+def headsets() -> list[dict]:
+    """VR headsets on adb: {serial, kind: "quest" | "pico"}. The maker is asked because a PICO lists only a
+    model number, and "panther" is both the Quest 3S and the Pixel 7."""
     try:
         out = subprocess.run(["adb", "devices", "-l"], capture_output=True, text=True, timeout=15).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     found = []
     for line in out.splitlines()[1:]:
-        if " device " in line + " " and re.search(r"(?i)quest|oculus|eureka|hollywood|seacliff|monterey|panther", line):
-            found.append(line.split()[0])
+        if line.split()[1:2] != ["device"]:  # offline, unauthorized, blank
+            continue
+        serial = line.split()[0]
+        try:
+            maker = _adb(serial, "shell", "getprop", "ro.product.manufacturer").stdout.strip().lower()
+        except (OSError, subprocess.SubprocessError):
+            maker = ""
+        if maker == "pico":
+            found.append({"serial": serial, "kind": "pico"})
+        elif maker != "google" and QUEST_RE.search(line):
+            found.append({"serial": serial, "kind": "quest"})
     return found
+
+
+def open_on(headset: dict, url: str) -> dict:
+    """Reverse the local port to the headset and open url in its browser."""
+    serial = headset["serial"]
+    try:
+        reverse = _adb(serial, "reverse", f"tcp:{HTTP_PORT}", f"tcp:{HTTP_PORT}")
+        browser = QUEST_BROWSER
+        if headset["kind"] == "pico":
+            installed = _adb(serial, "shell", "pm", "list", "packages", "com.pico.browser").stdout.split()
+            browser = next((p for p in PICO_BROWSERS if f"package:{p}" in installed), PICO_BROWSERS[0])
+        start_ = _adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, browser)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {**headset, "opened": False, "detail": str(e)[-200:]}
+    said = reverse.stderr + start_.stderr + start_.stdout
+    # `am start` exits 0 even when nothing can take the intent, so its "Error:" line counts too
+    ok = reverse.returncode == 0 and start_.returncode == 0 and "Error:" not in said
+    return {**headset, "opened": ok, "detail": "" if ok else said.strip()[-200:]}
 
 
 def send(name: str, push: bool = True) -> dict:
     srv = start()
     rec = set_latest(name)
-    res = {"name": name, "seq": rec["seq"], "server_running": srv.get("running", False), **urls(name), "quest": []}
+    res = {"name": name, "seq": rec["seq"], "server_running": srv.get("running", False), **urls(name), "headsets": []}
     if push:
-        for serial in quests():
-            r1 = subprocess.run(["adb", "-s", serial, "reverse", f"tcp:{HTTP_PORT}", f"tcp:{HTTP_PORT}"], capture_output=True, text=True, timeout=20)
-            r2 = subprocess.run(["adb", "-s", serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d",
-                                 res["adb_localhost"], "com.oculus.browser"], capture_output=True, text=True, timeout=20)
-            res["quest"].append({"serial": serial, "opened": r1.returncode == 0 and r2.returncode == 0,
-                                 "detail": (r1.stderr + r2.stderr).strip()[-200:]})
-    res["how"] = ("Opened on the Quest over adb." if any(q["opened"] for q in res["quest"]) else
-                  "No Quest on adb. If Quest Browser has the inbox open (any 'inbox' URL; accept the certificate "
-                  "warning once), it switches to this map by itself within 3 s. Otherwise open a 'network' URL "
-                  "on the Quest (same Wi-Fi or the phone's hotspot, or Tailscale).")
+        res["headsets"] = [open_on(h, res["adb_localhost"]) for h in headsets()]
+    opened = sorted({h["kind"].capitalize() for h in res["headsets"] if h["opened"]})
+    res["how"] = (f"Opened on the {' and the '.join(opened)} over adb." if opened else
+                  "No headset opened over adb. If the headset browser has the inbox open (any 'inbox' URL; accept "
+                  "the certificate warning once), it switches to this map by itself within 3 s. Otherwise open a "
+                  "'network' URL on the headset (same Wi-Fi or the phone's hotspot, or Tailscale).")
     return res
 
 
@@ -1040,7 +1074,7 @@ def main(argv=None) -> int:
     elif cmd == "send" and len(argv) > 1:
         out = send(argv[1], push="--no-push" not in argv)
     else:
-        out = {"running": bool(_pid()), "pid": _pid(), "latest": latest(), "quests_on_adb": quests(), **urls()}
+        out = {"running": bool(_pid()), "pid": _pid(), "latest": latest(), "headsets_on_adb": headsets(), **urls()}
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
 

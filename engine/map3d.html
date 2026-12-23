@@ -1141,7 +1141,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-of
   const vrBtn = document.getElementById('vr'); const note = document.getElementById('note');
   let session = null;
   async function setupVr() {
-    if (!navigator.xr) { vrBtn.textContent = 'VR není k dispozici'; note.textContent = 'Tento prohlížeč neumí WebXR. Na Questu otevři stránku v Meta Quest Browseru. 3D zobrazení funguje i tak.'; return; }
+    if (!navigator.xr) { vrBtn.textContent = 'VR není k dispozici'; note.textContent = 'Tento prohlížeč neumí WebXR. V brýlích (Quest, PICO) otevři stránku v jejich prohlížeči. 3D zobrazení funguje i tak.'; return; }
     let ok = false; try { ok = await navigator.xr.isSessionSupported('immersive-vr'); } catch (_) { ok = false; }
     if (!ok) { vrBtn.textContent = 'VR není k dispozici'; note.textContent = 'Zařízení nebo rámeček stránky nepovoluje VR. 3D zobrazení funguje i tak: táhni pro rozhlédnutí.'; return; }
     vrBtn.disabled = false; vrBtn.textContent = 'Vstoupit do VR';
