@@ -30,7 +30,7 @@
 <script>
 (function () {
   'use strict';
-  const DATA = JSON.parse(document.getElementById('map3d-data').textContent);
+  const DATA = JSON.parse(document.getElementById('map3d-data').textContent); DATA.statuses = DATA.statuses || {}; DATA.tags = DATA.tags || {};
   const SRV = JSON.parse(document.getElementById('map3d-server').textContent);
   const PARAMS = new URLSearchParams(location.search);
   const $ = (id) => document.getElementById(id);
@@ -139,7 +139,7 @@
     for (const j of near.slice(0, 20)) picked.add(label(j, 0.032));
     info.hidden = false; info.textContent = '';
     const add = (tag, text, parent = info) => { const e = document.createElement(tag); e.textContent = text; parent.appendChild(e); return e; };
-    add('h2', d.title); add('p', [n.group.title, d.meta, near.length + ' sousedů'].filter(Boolean).join(' · '));
+    add('h2', d.title); add('p', [n.group.title, (DATA.statuses[d.status] || {}).label, (DATA.tags[d.tag] || {}).label, d.meta, near.length + ' sousedů'].filter(Boolean).join(' · '));
     if (d.body) add('p', d.body);
     if (d.detail) add('p', d.detail.slice(0, 2000));
     if (d.url && /^https?:/.test(d.url)) { const a = add('a', 'Odkaz ↗', add('p', '')); a.href = d.url; a.target = '_blank'; a.rel = 'noopener'; }
@@ -151,6 +151,9 @@
   function search(text) {
     const q = fold(text.trim()); if (selected != null) return [];
     const hits = q ? nodes.map((n, i) => i).filter((i) => fold(nodes[i].data.title + ' ' + (nodes[i].data.body || '')).includes(q)) : [];
+    // a name that starts with the text comes first, then a name that has it, then a path or description
+    const rank = new Map(hits.map((i) => { const at = fold(nodes[i].data.title).indexOf(q); return [i, at === 0 ? 0 : at > 0 ? 1 : 2]; }));
+    hits.sort((a, b) => rank.get(a) - rank.get(b));
     dispose(picked); paint(q ? new Set(hits) : null);
     for (const i of hits.slice(0, 20)) picked.add(label(i, 0.04, '#f2b705'));
     return hits;

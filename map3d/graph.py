@@ -167,6 +167,16 @@ def layout(groups: list[list[str]], edges: list[tuple[str, str]], degree: dict[s
 
 # ---------------------------------------------------------------- building
 
+def _id(value) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _free(wanted: str, taken) -> str:
+    while wanted in taken:
+        wanted += "_"
+    return wanted
+
+
 def build_graph(nodes: list[dict] | None = None, edges: list | None = None, title: str = "Graf",
                 subtitle: str = "") -> dict:
     """nodes: [{id, title?, group?, body?, meta?, status?, tag?, url?, detail?}]; edges: [[id_a, id_b]].
@@ -174,7 +184,7 @@ def build_graph(nodes: list[dict] | None = None, edges: list | None = None, titl
     how they are connected."""
     by_id: dict[str, dict] = {}
     for n in nodes or []:
-        nid = str(n.get("id") or n.get("title") or "").strip()
+        nid = _id(n.get("id")) or _id(n.get("title"))  # 0 is an id too
         if not nid:
             raise ValueError(f"graph node needs an id or a title: {str(n)[:80]}")
         by_id[nid] = n
@@ -183,10 +193,12 @@ def build_graph(nodes: list[dict] | None = None, edges: list | None = None, titl
     for e in edges or []:
         if not (isinstance(e, (list, tuple)) and len(e) >= 2):
             raise ValueError(f"edge must be [id_a, id_b]: {e!r}")
-        a, b = str(e[0]), str(e[1])
+        a, b = _id(e[0]), _id(e[1])
+        if not (a and b):
+            raise ValueError(f"edge must be [id_a, id_b]: {e!r}")
         for x in (a, b):
             by_id.setdefault(x, {})
-        if a != b and (a, b) not in seen:
+        if a != b and (a, b) not in seen and (b, a) not in seen:  # drawn once, also when both name each other
             seen.add((a, b))
             pairs.append((a, b))
     if not by_id:
@@ -225,22 +237,26 @@ def build_graph(nodes: list[dict] | None = None, edges: list | None = None, titl
         leaves = []
         for i in sorted(grouped[g], key=lambda i: (-degree[i], titles[i])):
             node = {key: by_id[i][key] for key in NODE_KEYS if by_id[i].get(key) not in (None, "")}
+            if "detail" in node:
+                node["detail"] = str(node["detail"])
             node.update(id=i, title=titles[i], pos=pos[i])
             leaves.append(node)
-        children.append({"id": f"group:{k}", "title": g, "body": f"{len(leaves)} položek", "_group": True,
+        children.append({"id": _free(f"group:{k}", by_id), "title": g, "body": f"{len(leaves)} položek", "_group": True,
                          "color": core.PALETTE[k % len(core.PALETTE)], "children": leaves})
     used = [n for c in children for n in c["children"]]
     return {"kind": "graph", "title": title, "subtitle": subtitle or f"{len(used)} uzlů, {len(pairs)} vazeb",
             "statuses": core._color_defs(None, [n.get("status") for n in used]),
             "tags": core._color_defs(None, [n.get("tag") for n in used]),
-            "root": {"title": title, "children": children}, "links": [list(p) for p in pairs]}
+            "root": {"id": _free("root", by_id), "title": title, "children": children}, "links": [list(p) for p in pairs]}
 
 
 # ---------------------------------------------------------------- imports between source files
 
 PY_EXT = {".py"}
 JS_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
-JS_IMPORT = re.compile(r"""^\s*(?:import|export)\b[^'"\n;]*?['"]([^'"\n]+)['"]|\brequire\(\s*['"]([^'"\n]+)['"]\s*\)""", re.M)
+# import x from 'a' (also over several lines), import 'a', export {x} from 'a', require('a'), import('a')
+JS_IMPORT = re.compile(r"""^[ \t]*(?:import|export)\b[^'"`;=()]*?\bfrom\s*['"]([^'"\n]+)['"]|^[ \t]*import\s*['"]([^'"\n]+)['"]"""
+                       r"""|\b(?:require|import)\(\s*['"]([^'"\n]+)['"]\s*\)""", re.M)
 GD_IMPORT = re.compile(r"""(?:preload|load)\(\s*"res://([^"]+)"\s*\)|^extends\s+"res://([^"]+)\"""", re.M)
 GD_CLASS = re.compile(r"^class_name\s+(\w+)", re.M)
 MAX_SOURCE = 1_000_000
@@ -258,7 +274,7 @@ def _sources(root: Path):
 
 
 def _py_imports(text: str):
-    """(module, level) for every import; `from a import b` also offers a.b in case b is a module."""
+    """(names, level) for every imported thing, best name first: `from a import b` is a.b if that is a module, else a."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -269,7 +285,8 @@ def _py_imports(text: str):
                 yield [a.name], 0
         elif isinstance(n, ast.ImportFrom):
             base = n.module or ""
-            yield [f"{base}.{a.name}".strip(".") for a in n.names] + ([base] if base else []), n.level
+            for a in n.names:
+                yield [f"{base}.{a.name}".strip("."), base], n.level
 
 
 def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
@@ -277,11 +294,12 @@ def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
     Reads file contents. Returns (nodes, edges); third-party packages are nodes too."""
     nodes: dict[str, dict] = {}
     edges: list[list[str]] = []
-    for given in paths:
-        root = Path(given).expanduser().resolve()
+    roots = [Path(given).expanduser().resolve() for given in paths]
+    for given, root in zip(paths, roots):
         if not root.is_dir():
             raise ValueError(f"not a folder: {given}")
-        repo = root.name
+        same = [r for r in roots if r.name == root.name and r != root]
+        repo = f"{root.parent.name}/{root.name}" if same else root.name  # a/src and b/src stay apart
         files = {p.relative_to(root).as_posix(): p for p in _sources(root)}
         modules: dict[str, list[str]] = defaultdict(list)  # every dotted suffix of a .py file
         for rel in files:
@@ -292,7 +310,7 @@ def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
                 for i in range(len(parts)):
                     modules[".".join(parts[i:])].append(rel)
 
-        texts = {rel: p.read_text(errors="replace") for rel, p in files.items()}
+        texts = {rel: p.read_text("utf-8-sig", errors="replace") for rel, p in files.items()}
         classes = {m[1]: rel for rel, t in texts.items() if rel.endswith(".gd") for m in [GD_CLASS.search(t)] if m}
 
         def add(rel):
@@ -322,16 +340,22 @@ def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
                 for names, level in _py_imports(text):
                     if level:
                         base = rel.split("/")[:-level]
-                        hit = next((c for n in names for c in ("/".join(base + n.split(".")) + ".py",
-                                    "/".join(base + n.split(".") + ["__init__.py"])) if c in files), None)
+                        hit = next((c for n in names for parts in [base + [x for x in n.split(".") if x]]
+                                    for c in ("/".join(parts) + ".py", "/".join(parts + ["__init__.py"])) if c in files), None)
                         if hit:
                             targets.append(add(hit))
                         continue
+                    top = names[0].split(".")[0]
                     hit = next((n for n in names if n in modules), None)
                     if hit:
-                        targets.append(add(closest(modules[hit], rel)))
+                        found = modules[hit]
+                        if top in sys.stdlib_module_names:  # types.py deep in a package is not what `import types` means
+                            beside = "/".join(rel.split("/")[:-1])
+                            found = [f for f in found if f.removesuffix("/__init__.py").removesuffix(".py")
+                                     in {"/".join(filter(None, [d, *hit.split(".")])) for d in ("", beside)}]
+                        if found:
+                            targets.append(add(closest(found, rel)))
                     else:
-                        top = names[-1].split(".")[0]
                         if top and top not in sys.stdlib_module_names and top not in modules:
                             targets.append(package(top))
             elif path.suffix == ".gd":
@@ -343,11 +367,14 @@ def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
                 code = re.sub(r'#[^\n]*|"[^"\n]*"', "", text)
                 targets.extend(add(other) for name, other in classes.items() if re.search(rf"\b{name}\b", code))
             else:
-                for a, b in JS_IMPORT.findall(text):
-                    spec = a or b
+                for found in JS_IMPORT.findall(text):
+                    spec = "".join(found)
                     if spec.startswith("."):
                         base = os.path.normpath(os.path.join(os.path.dirname(rel), spec)).replace(os.sep, "/")
-                        tries = [base] + [base + e for e in JS_EXT] + [f"{base}/index{e}" for e in JS_EXT]
+                        stem, ext = os.path.splitext(base)
+                        # TypeScript names the compiled file: './b.js' is b.ts
+                        source = {".js": (".ts", ".tsx"), ".jsx": (".tsx",)}.get(ext, ())
+                        tries = [base] + [stem + e for e in source] + [base + e for e in JS_EXT] + [f"{base}/index{e}" for e in JS_EXT]
                         hit = next((t for t in tries if t in files), None)
                         if hit:
                             targets.append(add(hit))

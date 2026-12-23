@@ -80,3 +80,65 @@ def test_cli_saves_a_graph_page_and_a_2d_page(capsys, monkeypatch, tmp_path):
     page = open(res["html"]).read()
     assert "InstancedMesh" in page and '"kind": "graph"' in page and "__MAP3D" not in page
     assert "d3.min.js" in open(res["html_2d"]).read()
+
+
+def ids(data):
+    return {n["id"] for g in data["root"]["children"] for n in g["children"]}
+
+
+def test_number_and_padded_ids_match_their_edges():
+    assert ids(graph.build_graph([{"id": 0, "title": "Zero"}, {"id": 1}], [[0, 1]])) == {"0", "1"}
+    assert ids(graph.build_graph([{"id": " a "}, {"id": "b"}], [[" a ", "b"]])) == {"a", "b"}
+    with pytest.raises(ValueError, match="edge must be"):
+        graph.build_graph(edges=[["a", None]])
+
+
+def test_a_node_may_be_called_root_or_like_a_group():
+    data = graph.build_graph(edges=[["root", "group:0"]])
+    core.save("r", data)
+    core.save("r", core.load("r"))  # still valid when read back
+    assert ids(data) == {"root", "group:0"}
+
+
+def test_an_edge_in_both_directions_is_one_edge():
+    assert graph.build_graph(edges=[["a", "b"], ["b", "a"]])["links"] == [["a", "b"]]
+
+
+def test_a_graph_does_not_take_appended_items():
+    with pytest.raises(ValueError, match="map_graph"):
+        core.build_items([{"title": "x", "group": "g"}], title="T", base=graph.build_graph(edges=[["a", "b"]]))
+
+
+def imports(r):
+    nodes, edges = graph.scan_imports([str(r)])
+    return {(a.removeprefix("proj/"), b.removeprefix("proj/")) for a, b in edges}
+
+
+def test_python_imports_find_every_name_and_the_package_itself(tmp_path):
+    r = tmp_path / "proj"
+    write(r, "app/__init__.py", "V = 1\n")
+    write(r, "app/a.py", "")
+    write(r, "app/b.py", "")
+    write(r, "app/c.py", "from . import a, b\n")
+    write(r, "app/d.py", "\ufefffrom app import a, b\n")
+    write(r, "app/e.py", "from . import V\n")
+    write(r, "app/types.py", "")
+    write(r, "other/z.py", "import types\n")
+    assert imports(r) == {("app/c.py", "app/a.py"), ("app/c.py", "app/b.py"), ("app/d.py", "app/a.py"),
+                          ("app/d.py", "app/b.py"), ("app/e.py", "app/__init__.py")}
+
+
+def test_js_imports_over_several_lines_and_no_strings_taken_for_packages(tmp_path):
+    r = tmp_path / "proj"
+    write(r, "a.ts", "import {\n  x,\n  y\n} from './b'\nexport const s = 'hello'\nconst l = import('./c')\n"
+                     "import './d'\nimport q from './e.js'\nexport * from './f'\n")
+    for n in "bcdef":
+        write(r, f"{n}.ts", "")
+    assert imports(r) == {("a.ts", f"{n}.ts") for n in "bcdef"}
+
+
+def test_projects_with_the_same_folder_name_stay_apart(tmp_path):
+    write(tmp_path, "one/src/m.py", "")
+    write(tmp_path, "two/src/m.py", "")
+    nodes, _ = graph.scan_imports([str(tmp_path / "one/src"), str(tmp_path / "two/src")])
+    assert {n["id"] for n in nodes} == {"one/src/m.py", "two/src/m.py"}

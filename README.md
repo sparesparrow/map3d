@@ -13,7 +13,7 @@ repositories, thoughts and notes, streams of issues or messages.
 - `mcp/server.py`: MCP server `map3d` (tools `map_directory`, `map_github`, `map_items`, `map_graph`, `map_prompts`, `map_categories`, `map_selection`, `map_config`, `map_send`, `map_list`).
   Registered with `claude mcp add --scope user map3d -- /root/map3d/mcp/.venv/bin/python /root/map3d/mcp/server.py`.
 - `skill/map3d/`: the Claude Code skill (symlinked from `~/.claude/skills/map3d`).
-- `tests/`: `mcp/.venv/bin/python -m pytest -q tests`.
+- `tests/`: `mcp/.venv/bin/python -m pytest -q tests`. The graph page is also tried in a browser when Playwright for Python is installed (`MAP3D_CHROMIUM` names the browser).
 
 Maps are stored in `~/.local/share/map3d/` (override with `MAP3D_HOME`).
 

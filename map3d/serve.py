@@ -1034,11 +1034,12 @@ def open_on(headset: dict, url: str) -> dict:
     serial = headset["serial"]
     try:
         reverse = _adb(serial, "reverse", f"tcp:{HTTP_PORT}", f"tcp:{HTTP_PORT}")
-        browser = QUEST_BROWSER
+        browser = [QUEST_BROWSER]
         if headset["kind"] == "pico":
             installed = _adb(serial, "shell", "pm", "list", "packages", "com.pico.browser").stdout.split()
-            browser = next((p for p in PICO_BROWSERS if f"package:{p}" in installed), PICO_BROWSERS[0])
-        start_ = _adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, browser)
+            # neither known name there: name no package and let the headset pick its browser
+            browser = [p for p in PICO_BROWSERS if f"package:{p}" in installed][:1]
+        start_ = _adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, *browser)
     except (OSError, subprocess.SubprocessError) as e:
         return {**headset, "opened": False, "detail": str(e)[-200:]}
     said = reverse.stderr + start_.stderr + start_.stdout
