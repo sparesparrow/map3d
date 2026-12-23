@@ -1,4 +1,4 @@
-"""map3d serve: put maps in front of the Quest and talk to them.
+"""map3d serve: put maps in front of the headset (Meta Quest or PICO) and talk to them.
 
   python3 -m map3d.serve start|stop|status        background server (pid in ~/.local/share/map3d/serve/)
   python3 -m map3d.serve send NAME                mark NAME as the newest map, start the server if needed,
@@ -15,6 +15,8 @@ Pages:  /<token>/  inbox: lists the maps and jumps to each newly sent one by its
 API:    /<token>/latest, POST /<token>/api/tts {text}, POST /<token>/api/ask (audio body),
         POST /<token>/api/command {text, map, view, node}
         GET /<token>/api/wifi                 the live Wi-Fi snapshot the /wifi page polls
+        GET /<token>/api/rows?m=MAP&id=NODE    the rows of one lazy node of a table map, read from the file the
+                                              map names (nothing else in the query is used)
         GET /<token>/api/selection?m=MAP, POST {map, id, on}   the panels picked with ★ (read back by map_selection)
         GET /<token>/api/img?m=MAP&u=URL      an image the map names (http(s) or file:), resized; proxied so
                                               WebGL can use it (no CORS) and local files stay local
@@ -53,7 +55,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import urllib.request
 
-from . import core, wifi
+from . import core, table, wifi
 
 HTTP_PORT = int(os.environ.get("MAP3D_HTTP_PORT", 8791))
 HTTPS_PORT = int(os.environ.get("MAP3D_HTTPS_PORT", 8792))
@@ -344,7 +346,7 @@ def command(text: str, map_name: str, view: list[str], node_id: str | None) -> d
             break  # let Claude try
         n, _ = hit
         _, path = find_node(root, n.get("id"))
-        act = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": bool(n.get("children"))}
+        act = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": bool(n.get("children") or n.get("lazy"))}
         return {"heard": text, "say": describe(n, data), "action": act}
     # free question → Claude, with the view as context
     ctx = [f"Mapa: {data.get('title')} ({data.get('subtitle', '')})", f"Aktuální pohled: {view_node.get('title')}"]
@@ -367,7 +369,7 @@ def command(text: str, map_name: str, view: list[str], node_id: str | None) -> d
             if isinstance(a, dict) and a.get("id"):
                 n, path = find_node(root, a["id"])
                 if n is not None:
-                    action = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": a.get("type") == "open" and bool(n.get("children"))}
+                    action = {"type": "goto", "path": [str(x.get("id")) for x in path[1:]], "open": a.get("type") == "open" and bool(n.get("children") or n.get("lazy"))}
         except (json.JSONDecodeError, AttributeError):
             pass
     return {"heard": text, "say": say or "Promiň, na to teď nemám odpověď.", "action": action}
@@ -866,6 +868,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, core.render_html(data, server=cfg).encode(), "text/html; charset=utf-8")
         if r in ("api/img", "api/preview", "api/shot"):
             return self._media(r)
+        if r == "api/rows":
+            return self._rows()
         if r == "api/selection":
             name = (parse_qs(urlparse(self.path).query).get("m") or [""])[0]
             try:
@@ -874,6 +878,39 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"no such map", "text/plain")
             return self._json({"ids": core.selected_ids(name)})
         return self._send(404, b"not found", "text/plain")
+
+    def _rows(self):
+        code, body = self._read_rows()
+        self._json(body, code)  # outside the handling below: a dropped connection must not send again
+
+    def _read_rows(self) -> tuple[int, dict]:
+        """(status, body) of api/rows. The viewer shows the error text to the user."""
+        q = parse_qs(urlparse(self.path).query)
+        name, node_id = (q.get("m") or [""])[0], (q.get("id") or [""])[0]
+        try:
+            data = core.load(name)
+        except (FileNotFoundError, ValueError):
+            return 404, {"error": "mapa neexistuje"}
+        try:
+            if data.get("kind") != "table":
+                return 422, {"error": "tahle mapa není tabulka"}
+            node = find_node(data["root"], re.sub(r"@\d{1,12}$", "", node_id))[0]
+            if node is None:
+                return 404, {"error": "uzel v mapě není"}
+            if not node.get("lazy"):
+                return 422, {"error": "tady nejsou žádné řádky"}
+            return 200, {"children": table.rows(data, node_id)}
+        except FileNotFoundError:
+            return 404, {"error": "soubor už neexistuje"}
+        except OSError as e:
+            self.log_message("api/rows: %s", e)
+            return 404, {"error": "soubor nejde přečíst"}
+        except ValueError as e:  # it was readable when the map was built; the text may quote the file
+            self.log_message("api/rows: %s", e)
+            return 422, {"error": "soubor se změnil, postav mapu znovu"}
+        except Exception as e:  # noqa: BLE001 - report to the page, keep serving
+            self.log_message("api/rows: %s: %s", type(e).__name__, e)
+            return 500, {"error": "řádky se nepodařilo načíst"}
 
     def _media(self, r: str):
         q = parse_qs(urlparse(self.path).query)
@@ -997,33 +1034,68 @@ def stop() -> dict:
     return {"stopped": bool(pid)}
 
 
-def quests() -> list[str]:
+QUEST_RE = re.compile(r"(?i)quest|oculus|eureka|hollywood|seacliff|monterey|panther")
+QUEST_BROWSER = "com.oculus.browser"
+PICO_BROWSERS = ("com.pico.browser.overseas", "com.pico.browser")  # global and Chinese PICO OS
+
+
+def _adb(serial: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["adb", "-s", serial, *args], capture_output=True, text=True, timeout=20)
+
+
+def headsets() -> list[dict]:
+    """VR headsets on adb: {serial, kind: "quest" | "pico"}. The maker is asked because a PICO lists only a
+    model number, and "panther" is both the Quest 3S and the Pixel 7."""
     try:
         out = subprocess.run(["adb", "devices", "-l"], capture_output=True, text=True, timeout=15).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     found = []
     for line in out.splitlines()[1:]:
-        if " device " in line + " " and re.search(r"(?i)quest|oculus|eureka|hollywood|seacliff|monterey|panther", line):
-            found.append(line.split()[0])
+        if line.split()[1:2] != ["device"]:  # offline, unauthorized, blank
+            continue
+        serial = line.split()[0]
+        try:
+            maker = _adb(serial, "shell", "getprop", "ro.product.manufacturer").stdout.strip().lower()
+        except (OSError, subprocess.SubprocessError):
+            maker = ""
+        if maker == "pico":
+            found.append({"serial": serial, "kind": "pico"})
+        elif maker != "google" and QUEST_RE.search(line):
+            found.append({"serial": serial, "kind": "quest"})
     return found
+
+
+def open_on(headset: dict, url: str) -> dict:
+    """Reverse the local port to the headset and open url in its browser."""
+    serial = headset["serial"]
+    try:
+        reverse = _adb(serial, "reverse", f"tcp:{HTTP_PORT}", f"tcp:{HTTP_PORT}")
+        browser = [QUEST_BROWSER]
+        if headset["kind"] == "pico":
+            installed = _adb(serial, "shell", "pm", "list", "packages", "com.pico.browser").stdout.split()
+            # neither known name there: name no package and let the headset pick its browser
+            browser = [p for p in PICO_BROWSERS if f"package:{p}" in installed][:1]
+        start_ = _adb(serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url, *browser)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {**headset, "opened": False, "detail": str(e)[-200:]}
+    said = reverse.stderr + start_.stderr + start_.stdout
+    # `am start` exits 0 even when nothing can take the intent, so its "Error:" line counts too
+    ok = reverse.returncode == 0 and start_.returncode == 0 and "Error:" not in said
+    return {**headset, "opened": ok, "detail": "" if ok else said.strip()[-200:]}
 
 
 def send(name: str, push: bool = True) -> dict:
     srv = start()
     rec = set_latest(name)
-    res = {"name": name, "seq": rec["seq"], "server_running": srv.get("running", False), **urls(name), "quest": []}
+    res = {"name": name, "seq": rec["seq"], "server_running": srv.get("running", False), **urls(name), "headsets": []}
     if push:
-        for serial in quests():
-            r1 = subprocess.run(["adb", "-s", serial, "reverse", f"tcp:{HTTP_PORT}", f"tcp:{HTTP_PORT}"], capture_output=True, text=True, timeout=20)
-            r2 = subprocess.run(["adb", "-s", serial, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d",
-                                 res["adb_localhost"], "com.oculus.browser"], capture_output=True, text=True, timeout=20)
-            res["quest"].append({"serial": serial, "opened": r1.returncode == 0 and r2.returncode == 0,
-                                 "detail": (r1.stderr + r2.stderr).strip()[-200:]})
-    res["how"] = ("Opened on the Quest over adb." if any(q["opened"] for q in res["quest"]) else
-                  "No Quest on adb. If Quest Browser has the inbox open (any 'inbox' URL; accept the certificate "
-                  "warning once), it switches to this map by itself within 3 s. Otherwise open a 'network' URL "
-                  "on the Quest (same Wi-Fi or the phone's hotspot, or Tailscale).")
+        res["headsets"] = [open_on(h, res["adb_localhost"]) for h in headsets()]
+    opened = sorted({h["kind"].capitalize() for h in res["headsets"] if h["opened"]})
+    res["how"] = (f"Opened on the {' and the '.join(opened)} over adb." if opened else
+                  "No headset opened over adb. If the headset browser has the inbox open (any 'inbox' URL; accept "
+                  "the certificate warning once), it switches to this map by itself within 3 s. Otherwise open a "
+                  "'network' URL on the headset (same Wi-Fi or the phone's hotspot, or Tailscale).")
     return res
 
 
@@ -1040,7 +1112,7 @@ def main(argv=None) -> int:
     elif cmd == "send" and len(argv) > 1:
         out = send(argv[1], push="--no-push" not in argv)
     else:
-        out = {"running": bool(_pid()), "pid": _pid(), "latest": latest(), "quests_on_adb": quests(), **urls()}
+        out = {"running": bool(_pid()), "pid": _pid(), "latest": latest(), "headsets_on_adb": headsets(), **urls()}
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
 

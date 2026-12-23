@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__MAP3D_TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0907; color: #f3ecd9; font: 14px/1.45 system-ui, sans-serif; }
+  #scene { position: fixed; inset: 0; touch-action: none; }
+  header { position: fixed; left: 12px; right: 12px; top: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; pointer-events: none; }
+  header > * { pointer-events: auto; }
+  h1 { font-size: 18px; margin: 0; } small { color: #a39b86; }
+  input, button { font: inherit; color: inherit; background: #17150f; border: 1px solid #4a4433; border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; } button:disabled { opacity: .5; cursor: default; }
+  aside { position: fixed; right: 12px; bottom: 12px; width: min(340px, calc(100% - 24px)); max-height: 45%; overflow: auto; background: #17150fee; border: 1px solid #4a4433; border-radius: 12px; padding: 12px 14px; }
+  aside h2 { font-size: 15px; margin: 0 0 4px; overflow-wrap: anywhere; } aside p { margin: 4px 0; overflow-wrap: anywhere; }
+  aside li { cursor: pointer; } aside ul { margin: 6px 0; padding-left: 18px; } a { color: #60a5fa; }
+  #note { position: fixed; left: 12px; bottom: 12px; color: #a39b86; max-width: 50%; }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<header><h1 id="title"></h1><small id="sub"></small><input id="q" type="search" placeholder="Hledat uzel…"><button id="vr" disabled>VR…</button></header>
+<aside id="info" hidden></aside>
+<div id="note"></div>
+<script id="map3d-data" type="application/json">__MAP3D_DATA__</script>
+<script id="map3d-server" type="application/json">__MAP3D_SERVER__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  const DATA = JSON.parse(document.getElementById('map3d-data').textContent); DATA.statuses = DATA.statuses || {}; DATA.tags = DATA.tags || {};
+  const SRV = JSON.parse(document.getElementById('map3d-server').textContent);
+  const PARAMS = new URLSearchParams(location.search);
+  const $ = (id) => document.getElementById(id);
+  $('title').textContent = DATA.title; $('sub').textContent = DATA.subtitle || '';
+
+  // ---------- data ----------
+  const R = 1.5, CENTER = new THREE.Vector3(0, 1.35, -2.6);
+  const nodes = [], groups = [];
+  for (const g of DATA.root.children || []) {
+    const group = { title: g.title, color: g.color || '#cfc7b0', members: [] }; groups.push(group);
+    for (const n of g.children || []) {
+      const i = nodes.length; group.members.push(i);
+      nodes.push({ data: n, group, near: [], pos: new THREE.Vector3(...(n.pos || [0, 0, 0])).multiplyScalar(R) });
+    }
+  }
+  const byId = new Map(nodes.map((n, i) => [String(n.data.id), i]));
+  const edges = [];
+  for (const [a, b] of DATA.links || []) {
+    const i = byId.get(String(a)), j = byId.get(String(b)); if (i == null || j == null) continue;
+    edges.push([i, j]); nodes[i].near.push(j); nodes[j].near.push(i);
+  }
+  const size = (n) => (0.011 + 0.006 * Math.log2(1 + n.near.length)) * Math.min(1, Math.max(0.35, Math.cbrt(600 / nodes.length)));
+
+  // ---------- scene: one draw call for all nodes, one for all edges ----------
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType('local-floor');
+  $('scene').appendChild(renderer.domElement);
+  const scene = new THREE.Scene(); scene.background = new THREE.Color('#0a0907');
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.02, 60);
+  const rig = new THREE.Group(); rig.add(camera); scene.add(rig);
+  camera.position.set(0, 1.45, 0.4);
+  const world = new THREE.Group(); world.position.copy(CENTER); scene.add(world); // the graph turns around its middle
+
+  const ball = new THREE.IcosahedronGeometry(1, nodes.length > 4000 ? 0 : 1);
+  const dots = new THREE.InstancedMesh(ball, new THREE.MeshBasicMaterial(), nodes.length);
+  const M = new THREE.Matrix4(), C = new THREE.Color();
+  nodes.forEach((n, i) => { const s = size(n); M.makeScale(s, s, s).setPosition(n.pos); dots.setMatrixAt(i, M); dots.setColorAt(i, C.set(n.group.color)); });
+  dots.frustumCulled = false; world.add(dots);
+
+  function lines(pairs, opacity, color) {
+    const p = new Float32Array(pairs.length * 6), c = new Float32Array(pairs.length * 6);
+    pairs.forEach(([i, j], k) => {
+      nodes[i].pos.toArray(p, k * 6); nodes[j].pos.toArray(p, k * 6 + 3);
+      C.set(color || nodes[i].group.color).toArray(c, k * 6); C.set(color || nodes[j].group.color).toArray(c, k * 6 + 3);
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(p, 3)); geo.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    const line = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity }));
+    line.frustumCulled = false; return line;
+  }
+  const web = lines(edges, edges.length > 5000 ? 0.12 : 0.28); world.add(web);
+
+  // ---------- labels ----------
+  function canvasSprite(rows, height, color, width) {
+    const c = document.createElement('canvas'); const x = c.getContext('2d'), px = 44;
+    x.font = '600 ' + px + 'px system-ui, sans-serif';
+    c.width = width || Math.min(1024, Math.ceil(Math.max(...rows.map((r) => x.measureText(r).width))) + 32);
+    c.height = rows.length * (px + 12) + 16;
+    x.font = '600 ' + px + 'px system-ui, sans-serif'; x.fillStyle = '#0a0907cc'; x.fillRect(0, 0, c.width, c.height);
+    x.textBaseline = 'top'; rows.forEach((r, i) => { x.fillStyle = i ? '#cfc7b0' : color; x.fillText(r, 16, 14 + i * (px + 12), c.width - 32); });
+    const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+    s.scale.set(height * rows.length * c.width / c.height, height * rows.length, 1); s.renderOrder = 5; return s;
+  }
+  const dispose = (group) => { for (const s of [...group.children]) { group.remove(s); if (s.material.map) s.material.map.dispose(); s.material.dispose(); if (s.isLine || s.isLineSegments) s.geometry.dispose(); } };
+  const clip = (t, n = 40) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
+  function label(i, h, color) { const s = canvasSprite([clip(nodes[i].data.title)], h, color || '#f3ecd9'); s.position.copy(nodes[i].pos); s.position.y += size(nodes[i]) + h; return s; }
+  const always = new THREE.Group(), picked = new THREE.Group(); world.add(always, picked);
+  nodes.map((n, i) => i).sort((a, b) => nodes[b].near.length - nodes[a].near.length).slice(0, 25).forEach((i) => always.add(label(i, 0.035)));
+  for (const g of groups.slice(0, 24)) {
+    const s = canvasSprite([clip(g.title, 28)], 0.075, g.color); const top = new THREE.Vector3();
+    for (const i of g.members) top.add(nodes[i].pos);
+    top.divideScalar(g.members.length || 1); top.y = Math.max(...g.members.map((i) => nodes[i].pos.y)) + 0.14; s.position.copy(top); always.add(s);
+  }
+  // where the viewer's head is and looks, on the floor plane (in VR the headset's camera, not the desktop one)
+  function headPose() {
+    const cam = renderer.xr.isPresenting ? renderer.xr.getCamera(camera) : camera;
+    const head = cam.getWorldPosition(new THREE.Vector3()), dir = cam.getWorldDirection(new THREE.Vector3()); dir.y = 0;
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
+    return { head, dir: dir.normalize() };
+  }
+  let card = null; // what is selected, as a panel in front of the viewer in VR
+  function placeCard(rows) {
+    if (card) { scene.remove(card); card.material.map.dispose(); card.material.dispose(); card = null; }
+    if (!rows) return;
+    card = canvasSprite(rows.map((r) => clip(r, 46)), 0.04, '#f2b705', 900);
+    const { head, dir } = headPose();
+    card.position.copy(head).addScaledVector(dir, 0.9); card.position.y = head.y - 0.32; scene.add(card);
+  }
+
+  // ---------- selection ----------
+  let selected = null;
+  function neighbours(i) { return [...new Set(nodes[i].near)].sort((a, b) => nodes[b].near.length - nodes[a].near.length); }
+  function paint(lit) { nodes.forEach((n, i) => dots.setColorAt(i, C.set(n.group.color).multiplyScalar(!lit || lit.has(i) ? 1 : 0.18))); dots.instanceColor.needsUpdate = true; }
+  function select(i) {
+    selected = i; dispose(picked); const info = $('info');
+    if (i == null) { info.hidden = true; placeCard(null); web.visible = true; paint(null); search($('q').value); return; }
+    const n = nodes[i], near = neighbours(i), d = n.data;
+    paint(new Set([i, ...near])); web.visible = false;
+    picked.add(lines(near.map((j) => [i, j]), 0.9, '#f2b705'));
+    picked.add(label(i, 0.05, '#f2b705'));
+    for (const j of near.slice(0, 20)) picked.add(label(j, 0.032));
+    info.hidden = false; info.textContent = '';
+    const add = (tag, text, parent = info) => { const e = document.createElement(tag); e.textContent = text; parent.appendChild(e); return e; };
+    add('h2', d.title); add('p', [n.group.title, (DATA.statuses[d.status] || {}).label, (DATA.tags[d.tag] || {}).label, d.meta, near.length + ' sousedů'].filter(Boolean).join(' · '));
+    if (d.body) add('p', d.body);
+    if (d.detail) add('p', d.detail.slice(0, 2000));
+    if (d.url && /^https?:/.test(d.url)) { const a = add('a', 'Odkaz ↗', add('p', '')); a.href = d.url; a.target = '_blank'; a.rel = 'noopener'; }
+    const ul = add('ul', '');
+    for (const j of near.slice(0, 60)) add('li', nodes[j].data.title, ul).addEventListener('click', () => select(j));
+    if (renderer.xr.isPresenting) placeCard([d.title, n.group.title + ' · ' + near.length + ' sousedů'].concat(d.body ? [d.body] : [], near.slice(0, 6).map((j) => '→ ' + nodes[j].data.title)));
+  }
+  const fold = (t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  function search(text) {
+    const q = fold(text.trim()); if (selected != null) return [];
+    const hits = q ? nodes.map((n, i) => i).filter((i) => fold(nodes[i].data.title + ' ' + (nodes[i].data.body || '')).includes(q)) : [];
+    // a name that starts with the text comes first, then a name that has it, then a path or description
+    const rank = new Map(hits.map((i) => { const at = fold(nodes[i].data.title).indexOf(q); return [i, at === 0 ? 0 : at > 0 ? 1 : 2]; }));
+    hits.sort((a, b) => rank.get(a) - rank.get(b));
+    dispose(picked); paint(q ? new Set(hits) : null);
+    for (const i of hits.slice(0, 20)) picked.add(label(i, 0.04, '#f2b705'));
+    return hits;
+  }
+  $('q').addEventListener('input', (e) => { if (selected != null) select(null); search(e.target.value); });
+  $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const hit = search(e.target.value)[0]; if (hit != null) select(hit); } });
+
+  // The nearest node along a ray. Cheaper than raycasting 20 000 instances.
+  const P = new THREE.Vector3(), ray = new THREE.Ray();
+  function hit(origin, direction) {
+    world.updateMatrixWorld(); ray.origin.copy(origin); ray.direction.copy(direction);
+    let best = null, bestT = Infinity; const k = world.scale.x;
+    nodes.forEach((n, i) => {
+      P.copy(n.pos).applyMatrix4(world.matrixWorld);
+      const t = P.sub(ray.origin).dot(ray.direction); if (t < 0 || t > bestT) return;
+      const d2 = P.lengthSq() - t * t, reach = size(n) * k + 0.008 * t; // a little slack that grows with distance
+      if (d2 < reach * reach) { best = i; bestT = t; }
+    });
+    return best;
+  }
+
+  // ---------- desktop and touch: drag turns, wheel zooms, click selects ----------
+  const el = renderer.domElement; const pointers = new Map(); let moved = 0, pinch = 0;
+  const zoom = (k) => world.scale.setScalar(THREE.MathUtils.clamp(world.scale.x * k, 0.2, 8));
+  el.addEventListener('pointerdown', (e) => { el.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); moved = pointers.size > 1 ? 99 : 0; pinch = 0; });
+  el.addEventListener('pointermove', (e) => {
+    const last = pointers.get(e.pointerId); if (!last) return;
+    const dx = e.clientX - last[0], dy = e.clientY - last[1]; pointers.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom(d / pinch); pinch = d; return; }
+    world.rotation.y += dx * 0.006; world.rotation.x = THREE.MathUtils.clamp(world.rotation.x + dy * 0.006, -1.4, 1.4);
+  });
+  const release = (e) => { pointers.delete(e.pointerId); pinch = 0; };
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('pointerup', (e) => {
+    release(e); if (moved > 6) return;
+    const v = new THREE.Vector3(e.clientX / window.innerWidth * 2 - 1, -e.clientY / window.innerHeight * 2 + 1, 0.5).unproject(camera);
+    select(hit(camera.position, v.sub(camera.position).normalize()));
+  });
+  el.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.001)); }, { passive: false });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape') select(null); });
+
+  // ---------- VR controllers: trigger selects, grip moves (two grips scale), left stick walks, right stick turns and zooms ----------
+  const O = new THREE.Vector3(), D = new THREE.Vector3(), TURN = new THREE.Matrix4(), Y = new THREE.Vector3(0, 1, 0);
+  let grab = null;
+  const hands = [0, 1].map((i) => {
+    const c = renderer.xr.getController(i); rig.add(c);
+    const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xf2b705 }));
+    beam.scale.z = 3; c.add(beam);
+    c.userData = { source: null, grip: false, stick: false };
+    c.addEventListener('connected', (e) => { c.userData.source = e.data; });
+    c.addEventListener('disconnected', () => { c.userData.source = null; c.userData.grip = false; regrab(); });
+    c.addEventListener('selectstart', () => {
+      c.updateMatrixWorld(); TURN.extractRotation(c.matrixWorld); O.setFromMatrixPosition(c.matrixWorld); D.set(0, 0, -1).applyMatrix4(TURN);
+      select(hit(O, D));
+    });
+    c.addEventListener('squeezestart', () => { c.userData.grip = true; regrab(); });
+    c.addEventListener('squeezeend', () => { c.userData.grip = false; regrab(); });
+    return c;
+  });
+  const at = (c) => new THREE.Vector3().setFromMatrixPosition(c.matrixWorld);
+  function regrab() {
+    const held = hands.filter((c) => c.userData.grip);
+    grab = held.length ? { held, from: held.map(at), pos: world.position.clone(), scale: world.scale.x, rot: world.rotation.y } : null;
+  }
+  function controls(dt) {
+    if (grab) {
+      const now = grab.held.map(at);
+      if (now.length === 1) world.position.copy(grab.pos).add(now[0].sub(grab.from[0]));
+      else {
+        const a = grab.from[1].clone().sub(grab.from[0]), b = now[1].clone().sub(now[0]);
+        const k = THREE.MathUtils.clamp(grab.scale * b.length() / (a.length() || 1), 0.2, 8) / grab.scale;
+        const turn = Math.atan2(-b.z, b.x) - Math.atan2(-a.z, a.x);
+        const mid0 = grab.from[0].clone().add(grab.from[1]).multiplyScalar(0.5), mid1 = now[0].add(now[1]).multiplyScalar(0.5);
+        world.scale.setScalar(grab.scale * k); world.rotation.y = grab.rot + turn;
+        world.position.copy(grab.pos).sub(mid0).multiplyScalar(k).applyAxisAngle(Y, turn).add(mid1);
+      }
+      return;
+    }
+    for (const c of hands) {
+      const src = c.userData.source, gp = src && src.gamepad; if (!gp) continue;
+      const press = !!(gp.buttons[3] && gp.buttons[3].pressed); if (press && !c.userData.stick) select(null); c.userData.stick = press;
+      const x = gp.axes[2] || 0, y = gp.axes[3] || 0; const dx = Math.abs(x) > 0.18 ? x : 0, dy = Math.abs(y) > 0.18 ? y : 0;
+      if (src.handedness === 'left') {
+        const { dir } = headPose();
+        rig.position.addScaledVector(dir, -dy * 1.4 * dt).addScaledVector(new THREE.Vector3(-dir.z, 0, dir.x), dx * 1.4 * dt);
+      } else { world.rotation.y += dx * 1.6 * dt; if (dy) zoom(Math.exp(-dy * 0.9 * dt)); }
+    }
+  }
+
+  // ---------- VR session, frame loop, inbox ----------
+  let session = null, pending = null, frames = 0, since = performance.now(), last = null, meter = null, fps = 0;
+  const btn = $('vr');
+  (async () => {
+    let ok = false; try { ok = !!navigator.xr && await navigator.xr.isSessionSupported('immersive-vr'); } catch (_) { /* stays false */ }
+    if (!ok) { btn.textContent = 'VR není k dispozici'; $('note').textContent = 'V brýlích (Quest, PICO) otevři stránku v jejich prohlížeči. Tady: táhni pro otočení, kolečkem přibliž, klikni na uzel.'; return; }
+    btn.disabled = false; btn.textContent = 'Vstoupit do VR';
+    btn.addEventListener('click', async () => {
+      if (session) { session.end(); return; }
+      try {
+        session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor'] });
+        camera.position.set(0, 0, 0); await renderer.xr.setSession(session); btn.textContent = 'Ukončit VR';
+        session.addEventListener('end', () => { if (pending) { location.href = pending; return; } session = null; grab = null; camera.position.set(0, 1.45, 0.4); camera.rotation.set(0, 0, 0); rig.position.set(0, 0, 0); placeCard(null); btn.textContent = 'Vstoupit do VR'; });
+      } catch (err) { session = null; $('note').textContent = 'VR se nespustilo (' + ((err && err.name) || 'chyba') + ').'; }
+    });
+  })();
+  function showStats() { // ?stats: frames per second and what one frame draws, readable in the headset too
+    const text = fps + ' fps · ' + nodes.length + ' uzlů · ' + edges.length + ' vazeb · ' + renderer.info.render.calls + ' draw calls';
+    if (!renderer.xr.isPresenting) { $('note').textContent = text; return; }
+    if (meter) { rig.remove(meter); meter.material.map.dispose(); meter.material.dispose(); }
+    meter = canvasSprite([text], 0.035, '#4ade80'); meter.position.set(0, 1.1, -1); rig.add(meter);
+  }
+  window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+  renderer.setAnimationLoop((t) => {
+    const dt = last == null ? 0 : Math.min(0.05, (t - last) / 1000); last = t;
+    if (renderer.xr.isPresenting) controls(dt);
+    renderer.render(scene, camera);
+    frames++; const now = performance.now();
+    if (now - since >= 1000) { fps = Math.round(frames * 1000 / (now - since)); frames = 0; since = now; if (PARAMS.has('stats')) showStats(); }
+  });
+
+  // a served page follows the newest map that was sent, like the other map pages
+  if (SRV) {
+    let seq = SRV.seq;
+    setInterval(async () => {
+      try {
+        const j = await (await fetch(SRV.base + '/latest', { cache: 'no-store' })).json();
+        if (!j.name || j.seq <= seq) return;
+        seq = j.seq; const url = SRV.base + '/m/' + encodeURIComponent(j.name);
+        if (renderer.xr.isPresenting) { pending = url; placeCard(['Nová mapa: ' + j.name, 'Otevře se po ukončení VR.']); } else location.href = url;
+      } catch (_) { /* the phone may be asleep */ }
+    }, 3000);
+  }
+  if (PARAMS.has('debug')) window.__graph = { nodes, edges, select, search, hit, selected: () => selected, calls: () => renderer.info.render.calls };
+})();
+</script>
+</body>
+</html>
