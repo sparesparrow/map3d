@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: prompt-map-and-picks
+context:
+  scaffold_script: fixture.sh
+expected_outcome: |
+  Reads the small prompt library, builds a map_prompts map with categories it chose by usage (all 8 prompts, not the folders development/general/misc) and sends it to the Quest. Reads the earlier picks of prompts-profile with map_selection, where a picked column brings its prompts, and reports the profile snippet: prompts phone-call-notes and review-diff-checklist, templates tasker-profile-draft and release-notes-draft. Changes nothing in the library.

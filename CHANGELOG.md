@@ -39,11 +39,14 @@ First release. Not yet tagged: the release checklist below must pass first.
 1. [ ] Test on a real Quest: WebXR session over LAN https (self-signed certificate, secure context),
        reader card scrolling and grip, listen with A, picks, microphone for voice questions.
 2. [ ] Fix whatever step 1 finds; add a test for each fix.
-3. [ ] `mcp/.venv/bin/python -m pytest -q tests` green.
-4. [ ] Run the skill evals in `skill/map3d/evals/` (four cases) and add one for prompt maps and picks.
+3. [x] `mcp/.venv/bin/python -m pytest -q tests` green.
+4. [ ] Run the skill evals in `skill/map3d/evals/` (`run.sh`, five cases with the new `prompt-map-and-picks`).
+       Passed: `prompt-map-and-picks`, `small-list-prefers-table`, `thoughts-dictated-czech`.
+       Left: `github-repos-by-subject` and `issue-stream-append`. They need your `gh` sign-in, which the eval
+       sandbox hides, so give their prompts to a normal Claude session and check the graders by hand.
 5. [ ] Reconnect the `map3d` MCP server and build `prompts-subject` and `prompts-profile` through the new tools.
-6. [ ] Add install notes to the README: requirements (Python 3, tested on 3.13.5; `mcp` package, `gh`, Chromium for
+6. [x] Add install notes to the README: requirements (Python 3, tested on 3.13.5; `mcp` package, `gh`, Chromium for
        screenshots, optional Pillow), MCP registration, skill symlink.
-7. [ ] Add a LICENSE.
+7. [x] Add a LICENSE (MIT).
 8. [ ] Move this section's heading to `## 0.1.0 (YYYY-MM-DD)`, tag `v0.1.0`, publish the GitHub release
        with these notes.

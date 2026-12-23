@@ -20,3 +20,46 @@ repositories, thoughts and notes, streams of issues or messages.
 Maps are stored in `~/.local/share/map3d/` (override with `MAP3D_HOME`).
 
 Changes and the release plan: `CHANGELOG.md`.
+
+## Install
+
+Requirements:
+
+| Needed | For |
+|---|---|
+| Python 3 (tested on 3.13) | everything; the builders, the CLI and the map server use only the standard library |
+| `mcp` package, version 2 or newer (tested with 2.4.1) | the MCP server; version 1 lacks the API it imports |
+| `openssl` | the self-signed certificate of the map server (`map_send`) |
+| `ip` (package `iproute2`) | finding the network addresses that `map_send` gives you for the headset; without it only the adb address is returned |
+| `gh`, signed in (`gh auth login`) | `map_github`, and README and issue previews in the viewer |
+| Chromium (`chromium` or `chromium-browser` on `PATH`, or its path in `MAP3D_CHROMIUM`) | page screenshots in the viewer; optional |
+| Pillow, in the Python that runs the map server | smaller images and JPEG screenshots; optional, without it the originals are sent |
+| `adb` | opening maps on a headset by cable or wireless debugging; optional |
+
+The skill and the examples in this file expect the checkout in `/root/map3d`. With another path, change it in the
+commands below; the CLI examples in `skill/map3d/SKILL.md` name it too.
+
+```sh
+git clone https://github.com/sparesparrow/map3d /root/map3d
+cd /root/map3d
+python3 -m venv mcp/.venv
+mcp/.venv/bin/pip install "mcp>=2" pillow      # leave pillow out if you do not want it
+
+# MCP server, for all your projects
+claude mcp add --scope user map3d -- /root/map3d/mcp/.venv/bin/python /root/map3d/mcp/server.py
+
+# skill
+mkdir -p ~/.claude/skills
+ln -s /root/map3d/skill/map3d ~/.claude/skills/map3d
+```
+
+Start a new Claude Code session and check with `claude mcp list` that `map3d` is connected. Without the MCP server
+the same builders run as `python3 -m map3d.cli` from the checkout.
+
+Tests need `node` and, in the same environment, `pytest`: `mcp/.venv/bin/pip install pytest`, then
+`mcp/.venv/bin/python -m pytest -q tests`. The skill evals run with `skill/map3d/evals/run.sh [CASE]`; each case is
+a real Claude session on your account.
+
+## Licence
+
+MIT, see `LICENSE`.
