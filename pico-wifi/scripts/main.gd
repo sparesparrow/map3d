@@ -10,11 +10,11 @@ const MAX_POINTS := 4000
 var radio := WifiReader.new()
 var coverage := Coverage.new()
 var camera: XRCamera3D
-var points := Node3D.new()
+var points := MultiMeshInstance3D.new()    # one draw call however long the walk
 var hud := Label3D.new()
+var xr_active := false
 
-var _nodes := {}          # cell key -> MeshInstance3D
-var _mesh := SphereMesh.new()
+var _index := {}          # cell key -> instance in points.multimesh
 var _since := 0.0
 var _held := -1.0         # seconds B/Y has been down, -1 = up
 var _changes: Array[int] = []    # ms when the level changed: how often the headset really refreshes it
@@ -33,8 +33,7 @@ func _ready() -> void:
 		hand.button_pressed.connect(on_button)
 		hand.button_released.connect(on_button_released)
 		origin.add_child(hand)
-	_mesh.radius = 0.04
-	_mesh.height = 0.08
+	_init_points()
 	origin.add_child(points)
 	hud.position = Vector3(0, -0.28, -1.0)    # low in front of the eyes
 	hud.pixel_size = 0.001
@@ -47,11 +46,32 @@ func _ready() -> void:
 	sample()
 
 
+func _init_points() -> void:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.04
+	mesh.height = 0.08
+	mesh.radial_segments = 16    # the default 64 x 32 is thousands of triangles per point
+	mesh.rings = 8
+	mesh.material = material
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = true
+	multimesh.mesh = mesh
+	multimesh.instance_count = MAX_POINTS
+	multimesh.visible_instance_count = 0
+	points.multimesh = multimesh
+
+
 func _init_xr() -> void:
 	var xr := XRServer.find_interface("OpenXR") as OpenXRInterface
 	if not (xr and xr.is_initialized()):
 		push_warning("OpenXR not initialised; running without a headset")
 		return
+	xr_active = true
 	get_viewport().use_xr = true
 	get_viewport().transparent_bg = true
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -81,11 +101,21 @@ func sample() -> void:
 		_changes.append(now)
 	while _changes and now - _changes[0] > 60000:
 		_changes.pop_front()
-	_add_point(camera.position - Vector3(0, BELOW, 0), r.rssi)
+	if head_tracked():
+		_add_point(camera.position - Vector3(0, BELOW, 0), r.rssi)
 	hud.text = "%s · %s\n%d dBm\nbodů %d · změn za minutu %d\nrozsah %d až %d dBm" % [
 		r.ssid if r.ssid else "(název skrytý)", r.band, r.rssi, coverage.size(), _changes.size(),
 		roundi(coverage.weakest()), roundi(coverage.strongest())]
 	hud.modulate = Coverage.color_for(r.rssi)
+
+
+## Before the first pose, and while tracking is lost, the camera is not where the headset is.
+func head_tracked() -> bool:
+	if not xr_active:
+		return true
+	var head := XRServer.get_tracker(&"head") as XRPositionalTracker
+	var pose := head.get_pose(&"default") if head else null
+	return pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 
 
 func _add_point(pos: Vector3, rssi: int) -> void:
@@ -93,15 +123,10 @@ func _add_point(pos: Vector3, rssi: int) -> void:
 		return
 	var cell := coverage.add(pos, rssi)
 	if cell.is_new:
-		var node := MeshInstance3D.new()
-		node.mesh = _mesh
-		node.position = cell.pos
-		var material := StandardMaterial3D.new()
-		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		node.material_override = material
-		points.add_child(node)
-		_nodes[cell.key] = node
-	(_nodes[cell.key].material_override as StandardMaterial3D).albedo_color = Coverage.color_for(cell.dbm)
+		_index[cell.key] = _index.size()
+		points.multimesh.set_instance_transform(_index[cell.key], Transform3D(Basis(), cell.pos))
+		points.multimesh.visible_instance_count = _index.size()
+	points.multimesh.set_instance_color(_index[cell.key], Coverage.color_for(cell.dbm))
 
 
 func on_button(button: String) -> void:
@@ -127,7 +152,5 @@ func hold_clear(delta: float) -> void:
 
 func clear_map() -> void:
 	coverage.clear()
-	_nodes.clear()
-	for node in points.get_children():
-		points.remove_child(node)
-		node.queue_free()
+	_index.clear()
+	points.multimesh.visible_instance_count = 0
