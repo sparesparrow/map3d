@@ -1,4 +1,4 @@
-import json, os, re, subprocess, time
+import importlib.util, json, os, re, subprocess, time
 from pathlib import Path
 import pytest
 from map3d import core
@@ -281,3 +281,17 @@ def test_two_d_page_only_when_configured():
     assert art.startswith('<meta name="claude:viewport-fit-sides"') and "<!doctype" not in art.lower() and "<body" not in art and "<title>" in art
     with pytest.raises(ValueError):
         core.set_config("artifact", "everything")
+
+
+def test_prompt_eval_fixture_matches_the_builder(tmp_path):
+    case = core.ROOT / "skill" / "map3d" / "evals" / "prompt-map-and-picks"
+    spec = importlib.util.spec_from_file_location("prompt_eval_fixture", case / "fixture.py")
+    fx = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fx)
+    want = {"prompts": ["phone-call-notes", "review-diff-checklist"], "templates": ["tasker-profile-draft", "release-notes-draft"]}
+    fx.write_library(tmp_path / "prompts")
+    fx.write_store(core.STORE)
+    assert core.selection(fx.MAP)["profile"] == want
+    # the picks survive when the run rebuilds the profile map from the library
+    core.save(fx.MAP, core.build_prompts(str(tmp_path / "prompts"), group_by="profile"))
+    assert core.selection(fx.MAP)["profile"] == want

@@ -23,7 +23,8 @@ short list) looks nice but helps less than a 2D diagram or a table. Use map3d wh
 - a stream that keeps growing and should keep its categories stable
 
 Under about 15 items, or when the structure is already obvious, offer a table or a diagram first
-and mention that map3d can still do it.
+and mention that map3d can still do it. When the user asked for the 3D map outright, build it, and still
+say in one sentence of the answer that a list or table is clearer for so few items.
 
 ## Tools (MCP server `map3d`)
 

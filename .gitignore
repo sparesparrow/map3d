@@ -2,3 +2,4 @@ mcp/.venv/
 __pycache__/
 .pytest_cache/
 *-workspace/
+skill/map3d/evals/results/
