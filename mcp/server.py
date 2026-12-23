@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 
-from map3d import core, serve  # noqa: E402
+from map3d import core, graph, serve  # noqa: E402
 
 mcp = MCPServer(
     "map3d",
@@ -130,6 +130,22 @@ def map_github(owner: str = "", group_by: str = "language", include_forks: bool 
     who = owner or (repos[0]["nameWithOwner"].split("/")[0] if repos else "github")
     data = core.build_github(repos, who, group_by, include_forks, include_archived, categories)
     return _result(core.save(name or f"github-{_name(who)}-{'subject' if categories else group_by}", data))
+
+
+@mcp.tool(annotations=WRITE_LOCAL)
+def map_graph(name: str, nodes: list[dict] | None = None, edges: list[list[str]] | None = None,
+              source_dirs: list[str] | None = None, title: str = "") -> str:
+    """Map a graph: things and the relations between them, placed in 3D with each cluster apart. Give either
+    edges [[id_a, id_b]] (and optionally nodes [{id, title?, group?, body?, url?, status?, tag?}]; nodes
+    without a group are clustered by their connections), or source_dirs: project folders whose Python,
+    JavaScript/TypeScript and GDScript files and imports become the graph. source_dirs reads file contents.
+    Use it when the relations matter; for a hierarchy use map_items or map_directory."""
+    if source_dirs:
+        if nodes or edges:
+            raise ValueError("give source_dirs or nodes/edges, not both")
+        nodes, edges = graph.scan_imports(source_dirs)
+    data = graph.build_graph(nodes, edges, title=title or name)
+    return _result(core.save(_name(name), data))
 
 
 @mcp.tool(annotations=WRITE_LOCAL)

@@ -28,6 +28,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ENGINE = ROOT / "engine" / "map3d.html"
 ENGINE_2D = ROOT / "engine" / "map2d.html"
+ENGINE_GRAPH = ROOT / "engine" / "graph3d.html"
 STORE = Path(os.environ.get("MAP3D_HOME", Path.home() / ".local" / "share" / "map3d"))
 PALETTE = ["#f2b705", "#60a5fa", "#a78bfa", "#fb923c", "#4ade80", "#22d3ee", "#f472b6", "#facc15",
            "#2dd4bf", "#c084fc", "#f87171", "#a3e635"]
@@ -154,7 +155,7 @@ def load(name: str) -> dict:
 def render_html(data: dict, server: dict | None = None, engine: Path | None = None) -> str:
     """server: {base, map, seq} when the page is served by map3d.serve (enables voice and live switching).
     engine: ENGINE (3D, default) or ENGINE_2D (classic tree map); both read the same data."""
-    tpl = (engine or ENGINE).read_text()
+    tpl = (engine or (ENGINE_GRAPH if data.get("kind") == "graph" else ENGINE)).read_text()
     # JSON inside <script type="application/json">: escape '<', '>' and '&' so no text can close the tag.
     blob = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     title = html.escape(str(data.get("title") or "Mapa 3D"))
