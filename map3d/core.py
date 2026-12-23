@@ -323,6 +323,8 @@ def build_items(items: list[dict], title: str, subtitle: str = "", root_title: s
     """Place items into a category tree. Each item: {title, body?, group (str 'A > B' or list), status?,
     tag?, url?, meta?, id?, image?, detail?, fields?, links?: [other ids], children?}. With `base`, items are merged into an
     existing map (append): same group path → same column; an item whose id already exists is replaced."""
+    if base and base.get("kind") == "graph":
+        raise ValueError("this map is a graph, items cannot be appended to it: build it again with map_graph")
     data = base or {"title": title, "subtitle": subtitle, "root": {"title": root_title or title, "children": []}, "links": []}
     if title:
         data["title"] = title

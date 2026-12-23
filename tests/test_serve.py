@@ -13,7 +13,7 @@ def store(tmp_path, monkeypatch):
     core.save("m", core.build_items(items, title="Test", statuses={"ok": {"label": "Testy v CI", "color": "#f2b705"}}))
 
 
-def fake_adb(monkeypatch, devices, am_out=""):
+def fake_adb(monkeypatch, devices, am_out="", packages="package:com.pico.browser.overseas\n"):
     """devices: {serial: (manufacturer, `adb devices -l` tail)}. Returns the adb calls made."""
     calls = []
     def run(cmd, **kw):
@@ -24,7 +24,7 @@ def fake_adb(monkeypatch, devices, am_out=""):
         elif "getprop" in cmd:
             out = devices[cmd[2]][0] + "\n"
         elif "pm" in cmd:
-            out = "package:com.pico.browser.overseas\n"
+            out = packages
         elif "am" in cmd:
             out = am_out
         return serve.subprocess.CompletedProcess(cmd, 0, out, "")
@@ -51,6 +51,12 @@ def test_send_reports_an_intent_nothing_took(monkeypatch):
     r = serve.send("m")
     assert r["headsets"][0]["opened"] is False and "unable to resolve" in r["headsets"][0]["detail"]
     assert r["how"].startswith("No headset opened over adb.")
+
+
+def test_send_lets_a_pico_pick_when_its_browser_has_another_name(monkeypatch):
+    calls = fake_adb(monkeypatch, {"PICO1": DEVICES["PICO1"]}, packages="")
+    r = serve.send("m")
+    assert [c[-1] for c in calls if "am" in c] == [r["adb_localhost"]] and r["headsets"][0]["opened"]
 
 
 def test_quick_back_and_read():
