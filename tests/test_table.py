@@ -395,3 +395,45 @@ def test_cli_reports_bad_input_in_one_line(capsys, monkeypatch, tmp_path, case):
     out = capsys.readouterr()
     assert out.out == "" and out.err.startswith("map3d table: ") and out.err.count("\n") == 1
     assert not (tmp_path / "store" / "maps" / "t.json").exists()
+
+
+def test_group_ids_follow_the_content_across_a_rebuild(tmp_path):
+    def built(body):
+        return table.build_table(write(tmp_path, "o.csv", "stav,kraj\n" + body), ["stav", "kraj"])
+
+    def by_path(data):
+        return {(g["title"], k["title"]): k["id"] for g in top(data) for k in g["children"]}
+
+    old = built("ok,A\n" * 3 + "ok,B\n" + "chyba,A\n" * 2)
+    new = built("nová,A\n" * 9 + "ok,A\n" * 3 + "ok,B\n" * 5 + "chyba,A\n" * 2)  # positions and order change
+    assert by_path(old).items() <= by_path(new).items()
+    assert {g["title"]: g["id"] for g in top(old)}.items() <= {g["title"]: g["id"] for g in top(new)}.items()
+    ids = [n["id"] for n in nodes(new)]
+    assert len(set(ids)) == len(ids)
+    # a stored id still reads the same group after the rebuild
+    assert [r["title"] for r in table.rows(new, by_path(old)["chyba", "A"])] == ["chyba", "chyba"]
+    # another column with the same values is another group
+    other = table.build_table(write(tmp_path, "x.csv", "druh\nok\nchyba\n"), ["druh"])
+    assert not {g["id"] for g in top(other)} & {g["id"] for g in top(old)}
+
+
+def test_all_rows_and_the_rest_group_keep_their_ids(tmp_path):
+    def built(counts):
+        text = "k\n" + "".join(f"v{i:03}\n" * n for i, n in enumerate(counts))
+        return table.build_table(write(tmp_path, "r.csv", text), ["k"])
+
+    first = built([3] * 60 + [1] * 5)
+    reordered = built([3] * 59 + [4] + [1] * 5)  # the same 60 kept values in another order
+    assert top(first)[-1]["title"] == top(reordered)[-1]["title"] == "Ostatní"
+    assert top(first)[-1]["id"] == top(reordered)[-1]["id"]
+    everything = table.build_table(write(tmp_path, "a.csv", "a\n1\n"), [])
+    assert top(everything)[0]["id"] != top(first)[-1]["id"]
+
+
+def test_further_page_of_a_shrunk_file_says_it_changed(tmp_path):
+    path = write(tmp_path, "o.csv", "stav\n" + "ok\n" * 5)
+    data = table.build_table(path, ["stav"])
+    nid = top(data)[0]["id"]
+    write(tmp_path, "o.csv", "stav\nok\nok\n")
+    with pytest.raises(ValueError, match="file changed"):
+        table.rows(data, f"{nid}@2")

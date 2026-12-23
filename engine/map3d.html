@@ -433,10 +433,9 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-of
   }
   let currentGroups = [];
   // Rows of a lazy node: fetched once, then go() runs, unless the view changed or something else was opened meanwhile.
-  let wanted = null, noteWas = null, pending = 0;
+  let wanted = null, pending = 0;
   const LOADING = 'Načítám řádky…';
   async function fetchRows(n) {
-    if (noteWas === null) noteWas = note.textContent; // the help text, back once nothing is loading
     pending++; textCard(LOADING);
     try {
       const r = await fetch(SRV.base + '/api/rows?m=' + encodeURIComponent(SRV.map) + '&id=' + encodeURIComponent(n._id), { cache: 'no-store' })
@@ -445,7 +444,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-of
       if (!r.ok || !Array.isArray(j.children)) throw new Error(j.error || 'HTTP ' + r.status);
       j.children.forEach(prep); n.children = j.children;
     } catch (e) { textCard(e.message); }
-    if (!--pending && note.textContent === LOADING) { note.textContent = noteWas; vrInfo.visible = false; }
+    if (!--pending && note.textContent === LOADING) { note.textContent = helpText; vrInfo.visible = false; }
     n._loading = null;
   }
   function withRows(n, go) {
@@ -487,6 +486,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-of
   let doc = null, nodeDoc = null;
   function select(mesh, quiet, ctrl) {
     if (mesh && mesh === selected && hasKids(mesh.userData.node)) { openNode(mesh.userData.node); return; }
+    if (!mesh || mesh.userData.node !== wanted) wanted = null; // rows still loading must not pull the view away
     if (selected && selected !== hovered) setHighlight(selected, false);
     selected = mesh;
     if (!mesh) { drawer.hidden = true; vrInfo.visible = false; hideReader(); closeOverlay(); nodeDoc = doc = null; if (player.state !== 'idle') stopSpeech(); return; }
@@ -1062,7 +1062,8 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-of
     if (reader.visible && doc) drawBar();
   }
   async function speak(text, force) {
-    if ((!voiceOn && !force) || !text) return;
+    // a table's selections hold text from the file: it goes to the voice service only when asked for
+    if ((!force && (!voiceOn || DATA.kind === 'table')) || !text) return;
     stopSpeech(); const my = ttsSeq;
     if (SRV) {
       try {
@@ -1174,11 +1175,13 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--fg); outline-of
 
   // ---------- Enter VR ----------
   const vrBtn = document.getElementById('vr'); const note = document.getElementById('note');
+  let helpText = note.textContent; // what the note says when nothing is happening
+  const setHelp = (t) => { note.textContent = helpText = t; };
   let session = null;
   async function setupVr() {
-    if (!navigator.xr) { vrBtn.textContent = 'VR není k dispozici'; note.textContent = 'Tento prohlížeč neumí WebXR. V brýlích (Quest, PICO) otevři stránku v jejich prohlížeči. 3D zobrazení funguje i tak.'; return; }
+    if (!navigator.xr) { vrBtn.textContent = 'VR není k dispozici'; setHelp('Tento prohlížeč neumí WebXR. V brýlích (Quest, PICO) otevři stránku v jejich prohlížeči. 3D zobrazení funguje i tak.'); return; }
     let ok = false; try { ok = await navigator.xr.isSessionSupported('immersive-vr'); } catch (_) { ok = false; }
-    if (!ok) { vrBtn.textContent = 'VR není k dispozici'; note.textContent = 'Zařízení nebo rámeček stránky nepovoluje VR. 3D zobrazení funguje i tak: táhni pro rozhlédnutí.'; return; }
+    if (!ok) { vrBtn.textContent = 'VR není k dispozici'; setHelp('Zařízení nebo rámeček stránky nepovoluje VR. 3D zobrazení funguje i tak: táhni pro rozhlédnutí.'); return; }
     vrBtn.disabled = false; vrBtn.textContent = 'Vstoupit do VR';
     vrBtn.addEventListener('click', async () => {
       if (session) { session.end(); return; }

@@ -302,6 +302,13 @@ class _Tally:
         return sorted(sizes.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_GROUPS]
 
 
+def _group_id(where: list, without: list | None) -> str:
+    """An id that stays with the group's content, so a page or a ☆ pick from before a rebuild never lands on
+    another group. The excluded values of "Ostatní" are sorted: their order follows the counts."""
+    content = [where, None if without is None else [[entry, sorted(values)] for entry, values in without]]
+    return "t:" + hashlib.blake2b(json.dumps(content).encode(), digest_size=8).hexdigest()
+
+
 class _Group:
     def __init__(self, node: dict, level: int):
         self.node, self.level = node, level
@@ -355,7 +362,7 @@ def build_table(path: str, group_by: list[str] | None = None, title: str = "") -
                 (tally.recount if recount else tally.add)(_value(row, column, bucket))
 
     def add_group(parent: _Group, name: str, count: int, where: list, extra: dict) -> _Group:
-        node = {"id": f"t:{len(groups) + 1}", "title": name, "body": f"{count} řádků", "_group": True,
+        node = {"id": _group_id(where, extra.get("not")), "title": name, "body": f"{count} řádků", "_group": True,
                 "lazy": True, "count": count, "where": where, **extra}
         parent.node.setdefault("children", []).append(node)
         group = _Group(node, parent.level + 1)
@@ -484,7 +491,7 @@ def rows(data: dict, node_id: str, limit: int = 140) -> list[dict]:
         if offset <= matched < offset + limit:
             out.append(_row_node(row, columns, f"{base}#{number}", log))
         matched += 1
-    if not matched and node["count"]:
+    if not out and (offset or node["count"]):
         raise ValueError(f"the file changed, no rows of this group are left: build the map again ({path})")
     remaining = matched - offset - len(out)
     if out and remaining > 0:

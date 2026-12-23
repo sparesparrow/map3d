@@ -133,9 +133,9 @@ a time, the rest behind a "+N dalších" panel.
 **Privacy.** Rows are not written into the stored map or the HTML; the phone's map server reads them and sends
 them to the page it serves. But the saved page holds the file's path, the column names, numeric summaries and
 the group values copied from the file (for logs, the masked message patterns, which can still contain names,
-e-mail addresses or tokens). **Ask the user before publishing it.** With 🔊 on, a selected row is read aloud by
-the voice service, so its text goes to that service; switch 🔊 off for sensitive files. `map_selection` does not
-return ☆ picks made on single rows.
+e-mail addresses or tokens). **Ask the user before publishing it.** A table map reads nothing aloud on its own,
+even with 🔊 on; ▶ Poslech, A/X and the answer to a command do, and send the text being read (a row, a group) to
+the voice service. `map_selection` does not return ☆ picks made on single rows.
 
 ## Graphs: when the relations matter
 
@@ -198,6 +198,7 @@ for pasting back to Claude.
 Pages from `map_send` talk:
 - Selecting a panel reads a short summary aloud: title, status, tag, body, and how many items it holds
   with their states. Opening a group or going back reads the new view: its name and groups.
+  Table maps (`map_table`) do not read on their own: ▶ Poslech, A/X or a command does (see Privacy above).
 - The voice uses ElevenLabs through `/root/voice-assistant/eleven.py`, falling back to Edge or espeak
   when the quota is used up. 🔊 in the header switches reading off.
 - **Push-to-talk:** hold **B/Y** in VR, or **🎤** or the **V** key on a desktop, and speak. There is

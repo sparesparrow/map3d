@@ -49,7 +49,8 @@ def site(tmp_path, monkeypatch, browser):
 
     def open_page(url):
         page = context.new_page()
-        page.errors, page.rows = [], []
+        page.errors, page.rows, page.tts = [], [], []
+        page.on("request", lambda r: r.url.endswith("/api/tts") and page.tts.append(r.post_data_json["text"]))
         page.on("pageerror", lambda e: page.errors.append(str(e)))
         page.on("request", lambda r: "/api/rows" in r.url and page.rows.append(r.url))
         page.route("https://fonts.googleapis.com/**", lambda r: r.abort())
@@ -163,3 +164,57 @@ def test_page_without_a_server_says_so(site):
     assert page.inner_text("#note") == "Řádky jsou vidět jen ze serveru map3d."
     assert ids(page) == before and page.rows == []
     assert page.errors == []
+
+
+def test_table_map_reads_aloud_only_when_asked(site):
+    page = site.open(site.url)
+    page.click("#voice")  # the fixture starts with the voice off
+    assert page.get_attribute("#voice", "aria-pressed") == "true"
+    page.evaluate("(id) => __map3d.select(id)", site.groups["ok"])
+    page.evaluate("(id) => __map3d.open(id)", site.groups["ok"])
+    page.evaluate("(id) => __map3d.select(id)", ids(page)[0])
+    page.keyboard.press("Backspace")
+    page.wait_for_timeout(300)
+    assert page.tts == []
+    page.evaluate("(id) => __map3d.open(id)", site.groups["ok"])
+    page.evaluate("(id) => __map3d.select(id)", ids(page)[0])
+    with page.expect_request("**/api/tts"):
+        page.click("#d-play")
+    assert "obj0" in page.tts[-1]
+    page.fill("#cmd", "zpět")
+    with page.expect_request("**/api/tts"):
+        page.press("#cmd", "Enter")
+    assert page.errors == []
+
+
+def test_tree_map_still_reads_the_selection(site):
+    core.save("strom", {"title": "Strom", "root": {"id": "root", "title": "Strom", "children": [
+        {"id": "a", "title": "Větev", "_group": True, "children": [{"id": "b", "title": "List"}]}]}})
+    page = site.open(site.url.replace("/m/t?", "/m/strom?"))
+    page.click("#voice")
+    with page.expect_request("**/api/tts"):
+        page.evaluate("__map3d.select('b')")
+    assert page.tts[-1].startswith("List")
+
+
+@pytest.mark.parametrize("other", ["panel", "none"])
+def test_selecting_something_else_while_loading_cancels_the_open(site, other):
+    page = site.open(site.url)
+    page.evaluate("""async ([slow, next]) => { __map3d.select(slow); const p = __map3d.open(slow);
+      if (next) __map3d.select(next); else document.getElementById('d-close').click(); await p; }""",
+                  [site.groups["moc"], site.groups["ok"] if other == "panel" else None])
+    assert crumbs(page) == [] and sorted(ids(page)) == sorted(site.groups.values())
+    page.evaluate("(id) => __map3d.open(id)", site.groups["moc"])  # the rows are there, nothing is read again
+    assert len(ids(page)) == 141 and len(page.rows) == 1
+
+
+def test_help_text_comes_back_after_every_load(site):
+    page = site.open(site.url)
+    help_text = page.inner_text("#note")
+    page.fill("#cmd", "otevři ok")  # the note now holds the answer to the command
+    page.press("#cmd", "Enter")
+    page.wait_for_function("__map3d.ids().length === 3 && __map3d.ids()[0].includes('#')")
+    assert page.inner_text("#note") == help_text
+    page.keyboard.press("Backspace")
+    page.evaluate("(id) => __map3d.open(id)", site.groups["moc"])
+    assert page.inner_text("#note") == help_text
