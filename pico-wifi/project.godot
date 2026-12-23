@@ -1,0 +1,27 @@
+config_version=5
+
+[application]
+
+config/name="Wi-Fi Mapa"
+config/description="Walk the room; coloured points show the Wi-Fi signal where you were."
+run/main_scene="res://main.tscn"
+config/icon="res://icon.svg"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[display]
+
+window/vsync/vsync_mode=0
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0, 0, 0, 0)
+
+[xr]
+
+openxr/enabled=true
+openxr/reference_space=2
+openxr/environment_blend_mode=2
+shaders/enabled=true
