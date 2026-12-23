@@ -142,3 +142,43 @@ def test_projects_with_the_same_folder_name_stay_apart(tmp_path):
     write(tmp_path, "two/src/m.py", "")
     nodes, _ = graph.scan_imports([str(tmp_path / "one/src"), str(tmp_path / "two/src")])
     assert {n["id"] for n in nodes} == {"one/src/m.py", "two/src/m.py"}
+
+
+def test_js_aliases_from_tsconfig_paths_and_base_url(tmp_path):
+    r = tmp_path / "proj"
+    write(r, "web/tsconfig.json", """\ufeff{
+  // the aliases, with "/*" inside strings
+  "compilerOptions": {
+    "baseUrl": "./source", /* targets start here */
+    "paths": {"@/*": ["gone/*", "app/*"], "@ui/*": ["widgets/*"], "cfg": ["settings.ts"],},
+  },
+}
+""")
+    write(r, "web/source/app/lib/b.ts", "")
+    write(r, "web/source/widgets/button.tsx", "")
+    write(r, "web/source/settings.ts", "")
+    write(r, "web/source/util/c.ts", "")
+    write(r, "web/source/a.ts", "import b from '@/lib/b'\nimport u from '@ui/button'\nimport s from 'cfg'\n"
+                                "import c from 'util/c'\nimport r from 'react'\nimport p from '@scope/pkg/sub'\n"
+                                "import n from '@/nothing'\n")
+    write(r, "js/jsconfig.json", '{"compilerOptions": {"paths": {"#/*": ["./deep/*"]}}}')
+    write(r, "js/deep/d.js", "")
+    write(r, "js/e.js", "import d from '#/d'\n")
+    a = "web/source/a.ts"
+    assert imports(r) == {(a, "web/source/app/lib/b.ts"), (a, "web/source/widgets/button.tsx"),
+                          (a, "web/source/settings.ts"), (a, "web/source/util/c.ts"), (a, "pkg:react"),
+                          (a, "pkg:@scope/pkg"), ("js/e.js", "js/deep/d.js")}
+
+
+def test_js_default_aliases_without_a_usable_config(tmp_path):
+    r = tmp_path / "proj"
+    write(r, "tsconfig.json", "{ not json")
+    write(r, "src/lib/b.ts", "")
+    write(r, "a.ts", "import b from '@/lib/b'\nimport n from '~/nothing'\nimport m from '@/nothing'\n")
+    write(r, "one/package.json", "{}")
+    write(r, "one/jsconfig.json", "[1]")
+    write(r, "one/util/c.js", "")
+    write(r, "one/pages/d.js", "import c from '~/util/c'\nimport b from '@/lib/b'\n")
+    nodes, _ = graph.scan_imports([str(r)])
+    assert not any(n["id"].startswith("pkg:") for n in nodes)
+    assert imports(r) == {("a.ts", "src/lib/b.ts"), ("one/pages/d.js", "one/util/c.js")}

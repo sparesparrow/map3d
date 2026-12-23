@@ -5,6 +5,7 @@ every node, so map_list, map_categories and the 2D page work on it too. Stdlib o
 from __future__ import annotations
 
 import ast
+import functools
 import json
 import math
 import os
@@ -261,6 +262,7 @@ GD_IMPORT = re.compile(r"""(?:preload|load)\(\s*"res://([^"]+)"\s*\)|^extends\s+
 GD_CLASS = re.compile(r"^class_name\s+(\w+)", re.M)
 MAX_SOURCE = 1_000_000
 PACKAGES = "Balíčky"
+JSON_STRING = r'"(?:\\.|[^"\\\n])*"'
 
 
 def _sources(root: Path):
@@ -289,12 +291,49 @@ def _py_imports(text: str):
                 yield [f"{base}.{a.name}".strip("."), base], n.level
 
 
+def _ts_config(folder: Path) -> tuple[str | None, dict] | None:
+    """(baseUrl, paths) of the tsconfig.json or jsconfig.json in this folder, None if there is no readable one."""
+    for name in ("tsconfig.json", "jsconfig.json"):
+        try:
+            text = (folder / name).read_text("utf-8-sig")
+            # both files may hold comments and trailing commas; strings are matched first and kept
+            for junk in (r"//[^\n]*|/\*(?s:.*?)\*/", r",(?=\s*[}\]])"):
+                text = re.sub(f"({JSON_STRING})|{junk}", lambda m: m[1] or "", text)
+            options = json.loads(text).get("compilerOptions") or {}
+            base, paths = options.get("baseUrl"), options.get("paths") or {}
+            return (base if isinstance(base, str) else None,
+                    {k: [t for t in v if isinstance(t, str)] for k, v in paths.items() if isinstance(v, list)})
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+    return None
+
+
+def _alias_targets(spec: str, folder: Path, root: Path, config) -> list[Path]:
+    """Where a non-relative JS/TS import may point inside the project, best first."""
+    above = [folder, *folder.parents][:len(folder.relative_to(root).parts) + 1]  # up to the scanned folder
+    where, base, paths = next(((d, *c) for d in above if (c := config(d))), (root, None, {}))
+    matches = []
+    for pattern in paths:
+        head, star, tail = pattern.partition("*")
+        if spec == pattern or star and len(spec) >= len(head + tail) and spec.startswith(head) and spec.endswith(tail):
+            matches.append((not star, len(head), pattern, spec[len(head):len(spec) - len(tail)]))
+    if matches:  # an exact name beats a wildcard, then the longest prefix wins
+        *_, pattern, middle = max(matches)
+        return [where / (base or "") / t.replace("*", middle) for t in paths[pattern]]
+    found = [where / base / spec] if base is not None else []
+    if spec.startswith(("@/", "~/")):
+        package = next((d for d in above if (d / "package.json").is_file()), root)
+        found += [package / "src" / spec[2:], package / spec[2:]]
+    return found
+
+
 def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
     """Source files of one or more projects (Python, JavaScript/TypeScript, GDScript) and what they import.
     Reads file contents. Returns (nodes, edges); third-party packages are nodes too."""
     nodes: dict[str, dict] = {}
     edges: list[list[str]] = []
     roots = [Path(given).expanduser().resolve() for given in paths]
+    config = functools.cache(_ts_config)  # for this scan only: the files may change between calls
     for given, root in zip(paths, roots):
         if not root.is_dir():
             raise ValueError(f"not a folder: {given}")
@@ -324,6 +363,15 @@ def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
             nid = f"pkg:{name}"
             nodes[nid] = {"id": nid, "title": name, "group": PACKAGES, "tag": "balíček"}
             return nid
+
+        def js_file(base):
+            """The source file an import path without (or with a compiled) extension names, or None."""
+            base = os.path.normpath(base).replace(os.sep, "/")
+            stem, ext = os.path.splitext(base)
+            # TypeScript names the compiled file: './b.js' is b.ts
+            source = {".js": (".ts", ".tsx"), ".jsx": (".tsx",)}.get(ext, ())
+            tries = [base] + [stem + e for e in source] + [base + e for e in JS_EXT] + [f"{base}/index{e}" for e in JS_EXT]
+            return next((t for t in tries if t in files), None)
 
         def closest(found, rel):
             """Of several files with the same module name, the one sharing the longest folder prefix."""
@@ -370,17 +418,17 @@ def scan_imports(paths: list[str]) -> tuple[list[dict], list[list[str]]]:
                 for found in JS_IMPORT.findall(text):
                     spec = "".join(found)
                     if spec.startswith("."):
-                        base = os.path.normpath(os.path.join(os.path.dirname(rel), spec)).replace(os.sep, "/")
-                        stem, ext = os.path.splitext(base)
-                        # TypeScript names the compiled file: './b.js' is b.ts
-                        source = {".js": (".ts", ".tsx"), ".jsx": (".tsx",)}.get(ext, ())
-                        tries = [base] + [stem + e for e in source] + [base + e for e in JS_EXT] + [f"{base}/index{e}" for e in JS_EXT]
-                        hit = next((t for t in tries if t in files), None)
+                        hit = js_file(os.path.join(os.path.dirname(rel), spec))
                         if hit:
                             targets.append(add(hit))
                     elif not spec.startswith(("node:", "/", "http")):
+                        hit = next(filter(None, (js_file(os.path.relpath(t, root))
+                                                 for t in _alias_targets(spec, path.parent, root, config))), None)
                         parts = spec.split("/")
-                        targets.append(package("/".join(parts[:2]) if spec.startswith("@") else parts[0]))
+                        if hit:
+                            targets.append(add(hit))
+                        elif parts[0] not in ("@", "~"):  # an alias to nothing is not a package
+                            targets.append(package("/".join(parts[:2]) if spec.startswith("@") else parts[0]))
             edges.extend([me, t] for t in dict.fromkeys(targets) if t != me)
     return list(nodes.values()), edges
 
