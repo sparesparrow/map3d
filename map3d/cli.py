@@ -92,7 +92,11 @@ def main(argv=None) -> int:
         nodes, edges = (graph.scan_imports(a.src) if a.src else graph.from_file(a.file) if a.file else graph.demo(a.demo))
         res = core.save(a.name, graph.build_graph(nodes, edges, title=a.title or a.name))
     elif a.cmd == "table":
-        res = core.save(a.name, table.build_table(a.file, a.by, title=a.title))
+        try:
+            res = core.save(a.name, table.build_table(a.file, a.by, title=a.title))
+        except (OSError, ValueError) as e:
+            print(f"map3d table: {' '.join(str(e).split())}", file=sys.stderr)
+            return 1
     elif a.cmd == "wifi":
         from . import wifi
         res = core.save(a.name, wifi.build_wifi(wifi.collect(a.source, a.seconds)))

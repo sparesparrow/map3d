@@ -372,3 +372,26 @@ def test_mcp_tool_builds_a_table_and_refuses_append(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="map_table"):
         server.map_items("orders", [{"title": "x"}], append=True)
     assert core.load("orders") == before
+
+
+@pytest.mark.parametrize("artifact", ["none", "2d", "3d", "both"])
+def test_mcp_tool_does_not_tell_to_publish_a_table(monkeypatch, tmp_path, artifact):
+    monkeypatch.setattr(core, "STORE", tmp_path / "store")
+    core.set_config("artifact", artifact)
+    server = mcp_server()
+    nxt = json.loads(server.map_table("t", write(tmp_path, "o.csv", ORDERS)))["next"]
+    assert "ask the user" in nxt and "with the Artifact tool" not in nxt and "map_send" in nxt
+    assert "no rows" not in server.map_table.__doc__ and "e-mail" in server.map_table.__doc__
+
+
+@pytest.mark.parametrize("case", ["binary", "column", "missing", "header"])
+def test_cli_reports_bad_input_in_one_line(capsys, monkeypatch, tmp_path, case):
+    monkeypatch.setattr(core, "STORE", tmp_path / "store")
+    path = write(tmp_path, "o.csv", {"binary": "a\0b", "header": '"a\nb",c\n1,2\n'}.get(case, ORDERS))
+    if case == "missing":
+        path += ".nope"
+    by = ["--by", "nope"] if case in ("column", "header") else []
+    assert cli.main(["table", "t", path, *by]) == 1
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.startswith("map3d table: ") and out.err.count("\n") == 1
+    assert not (tmp_path / "store" / "maps" / "t.json").exists()

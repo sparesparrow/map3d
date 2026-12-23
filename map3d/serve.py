@@ -880,24 +880,37 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, b"not found", "text/plain")
 
     def _rows(self):
+        code, body = self._read_rows()
+        self._json(body, code)  # outside the handling below: a dropped connection must not send again
+
+    def _read_rows(self) -> tuple[int, dict]:
+        """(status, body) of api/rows. The viewer shows the error text to the user."""
         q = parse_qs(urlparse(self.path).query)
         name, node_id = (q.get("m") or [""])[0], (q.get("id") or [""])[0]
         try:
             data = core.load(name)
         except (FileNotFoundError, ValueError):
-            return self._json({"error": "no such map"}, 404)
+            return 404, {"error": "mapa neexistuje"}
         try:
             if data.get("kind") != "table":
-                return self._json({"error": "this map is not a table"}, 422)
-            if find_node(data["root"], re.sub(r"@\d{1,12}$", "", node_id))[0] is None:
-                return self._json({"error": "no such node"}, 404)
-            return self._json({"children": table.rows(data, node_id)})
-        except OSError as e:  # the file is gone or cannot be read
-            return self._json({"error": str(e)[:300]}, 404)
-        except ValueError as e:
-            return self._json({"error": str(e)[:300]}, 422)
+                return 422, {"error": "tahle mapa není tabulka"}
+            node = find_node(data["root"], re.sub(r"@\d{1,12}$", "", node_id))[0]
+            if node is None:
+                return 404, {"error": "uzel v mapě není"}
+            if not node.get("lazy"):
+                return 422, {"error": "tady nejsou žádné řádky"}
+            return 200, {"children": table.rows(data, node_id)}
+        except FileNotFoundError:
+            return 404, {"error": "soubor už neexistuje"}
+        except OSError as e:
+            self.log_message("api/rows: %s", e)
+            return 404, {"error": "soubor nejde přečíst"}
+        except ValueError as e:  # it was readable when the map was built; the text may quote the file
+            self.log_message("api/rows: %s", e)
+            return 422, {"error": "soubor se změnil, postav mapu znovu"}
         except Exception as e:  # noqa: BLE001 - report to the page, keep serving
-            return self._json({"error": f"{type(e).__name__}: {str(e)[:300]}"}, 500)
+            self.log_message("api/rows: %s: %s", type(e).__name__, e)
+            return 500, {"error": "řádky se nepodařilo načíst"}
 
     def _media(self, r: str):
         q = parse_qs(urlparse(self.path).query)

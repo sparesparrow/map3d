@@ -227,31 +227,52 @@ def test_rows_not_found(tmp_path, api):
     f, nid = saved_table(tmp_path)
     for query in (f"m=nope&id={nid}", "m=../x&id=t:1", "m=t&id=t:99", "m=t"):
         code, body = api(query)
-        assert code == 404 and body["error"], query
+        assert code == 404 and body["error"] in ("mapa neexistuje", "uzel v mapě není"), query
     f.unlink()
     code, body = api(f"m=t&id={nid}")
-    assert code == 404 and "o.csv" in body["error"]
+    assert (code, body) == (404, {"error": "soubor už neexistuje"})
 
 
 def test_rows_refused(tmp_path, api):
     f, nid = saved_table(tmp_path)
     core.save("g", graph.build_graph(edges=[["a", "b"]]))
-    for query in ("m=m&id=can", "m=g&id=a", "m=t&id=root"):  # tree map, graph map, not a lazy node
-        code, body = api(query)
-        assert code == 422 and body["error"], query
+    for query, error in (("m=m&id=can", "tahle mapa není tabulka"), ("m=g&id=a", "tahle mapa není tabulka"),
+                         ("m=t&id=root", "tady nejsou žádné řádky")):
+        assert api(query) == (422, {"error": error}), query
+    changed = (422, {"error": "soubor se změnil, postav mapu znovu"})
     f.write_text("stav,cena\njiné,1\n")
-    code, body = api(f"m=t&id={nid}")
-    assert code == 422 and "changed" in body["error"]
+    assert api(f"m=t&id={nid}") == changed
+    f.write_text("tajne@example.com,cena\nok,1\n")  # the grouping column is gone; the new header is not echoed
+    assert api(f"m=t&id={nid}") == changed
     f.write_bytes(b"\0\1\2")
-    code, body = api(f"m=t&id={nid}")
-    assert code == 422 and "binary" in body["error"]
+    assert api(f"m=t&id={nid}") == changed
 
 
-def test_rows_unreadable_file_is_answered(tmp_path, api, monkeypatch):
+@pytest.mark.parametrize("error,answer", [
+    (PermissionError("denied /x"), (404, {"error": "soubor nejde přečíst"})),
+    (KeyError("tajne"), (500, {"error": "řádky se nepodařilo načíst"})),
+])
+def test_rows_unexpected_failures_are_answered(tmp_path, api, monkeypatch, error, answer):
     _, nid = saved_table(tmp_path)
 
-    def denied(*a, **kw):
-        raise PermissionError("denied")
+    def fail(*a, **kw):
+        raise error
 
-    monkeypatch.setattr(serve.table, "rows", denied)
-    assert api(f"m=t&id={nid}") == (404, {"error": "denied"})
+    monkeypatch.setattr(serve.table, "rows", fail)
+    assert api(f"m=t&id={nid}") == answer
+
+
+def test_rows_dropped_connection_gets_no_second_response(tmp_path):
+    _, nid = saved_table(tmp_path)
+    handler = serve.Handler.__new__(serve.Handler)
+    handler.path = f"/token/api/rows?m=t&id={nid}"
+    sent = []
+
+    def dropped(body, code=200):
+        sent.append(code)
+        raise BrokenPipeError
+
+    handler._json = dropped
+    with pytest.raises(BrokenPipeError):
+        handler._rows()
+    assert sent == [200]
