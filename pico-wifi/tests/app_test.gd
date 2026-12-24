@@ -78,5 +78,26 @@ func _run() -> void:
 	main.sample()
 	check(main.coverage.size() == 1, "tracked and connected marks a point")
 	XRServer.remove_tracker(head)
+	_nfc()
 	print("app_test fails=%d" % fails)
 	quit(1 if fails else 0)
+
+
+func _nfc() -> void:
+	main.xr_active = false
+	main.camera.position = Vector3(1, 1.6, 0)
+	main.show_nfc({"op": "read", "tag": "MIFARE Classic 1K", "id": "3F2A", "bytes": 752})
+	check(main.nfc.get_child_count() == 1, "an NFC event leaves a mark")
+	var mark: Node3D = main.nfc.get_child(0)
+	check(mark.position.distance_to(main.camera.position) < 1.0 and mark.position.z < 0.0, "in front of the eyes")
+	check("čtení" in mark.get_node("Label").text and "MIFARE Classic 1K" in mark.get_node("Label").text, "label says what happened")
+	main.show_nfc({"op": "write", "tag": "NTAG", "id": "", "bytes": 0})
+	check("zápis" in main.nfc.get_child(1).get_node("Label").text, "write has its own word")
+	main.on_button("ax_button")
+	check(not main.nfc.visible, "A hides NFC marks too")
+	main.on_button("ax_button")
+	for i in 50:
+		main.show_nfc({"op": "read", "tag": "NTAG", "id": "", "bytes": 0})
+	check(main.nfc.get_child_count() == main.MAX_NFC, "old marks go")
+	main.clear_map()
+	check(main.nfc.get_child_count() == 0, "clearing removes NFC marks")
