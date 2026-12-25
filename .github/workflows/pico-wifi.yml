@@ -97,13 +97,23 @@ jobs:
           "$sm" "platforms;android-$s" "build-tools;$b" | tail -2
 
       - name: Export debug APK (PICO 4 Ultra)
+        env:
+          KEYSTORE_B64: ${{ secrets.PICO_DEBUG_KEYSTORE_B64 }}
         run: |
           mkdir -p android/build dist
           unzip -qo ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip -d android/build
           touch android/build/.gdignore
           ks="$RUNNER_TEMP/debug.keystore"
-          keytool -genkeypair -keystore "$ks" -storepass android -alias androiddebugkey -keypass android \
-            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=wifi-mapa CI debug"
+          # A fixed key lets a new build install over the old one and keep its data. Fork PRs get no
+          # secrets, so they fall back to a throwaway key.
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf %s "$KEYSTORE_B64" | base64 -d > "$ks"
+          else
+            echo "::warning::PICO_DEBUG_KEYSTORE_B64 is not set: signing with a throwaway key"
+            keytool -genkeypair -keystore "$ks" -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 30 -dname "CN=wifi-mapa CI debug"
+          fi
+          keytool -list -v -keystore "$ks" -storepass android -alias androiddebugkey | grep 'SHA256:'
           export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$ks" GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey \
                  GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
           "$GODOT" --headless -e --path . --quit > /dev/null 2>&1 || true   # creates editor settings
