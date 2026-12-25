@@ -1,0 +1,31 @@
+name: tests
+
+# Python tests of the map builders, server and pages, including the graph and table pages in Chromium.
+# -rs lists skipped tests: only the Wi-Fi sensing test should be skipped here (it needs sparetools-wifi-sensing).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13"}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - run: pip install "mcp>=2,<3" "pytest>=9,<10" "playwright==1.66.1" pillow
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m pytest -q -rs tests
