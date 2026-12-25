@@ -8,6 +8,7 @@ First release. Not yet tagged: the release checklist below must pass first.
 - Table maps (`map_table(name, path, group_by, title)`, `map3d.cli table`): large CSV/TSV, JSON-lines and log files grouped by up to 3 columns or time buckets; logs have the columns čas, úroveň, vzor, zpráva. A group's rows are read by the map server only when it is opened in the 3D page (click, trigger, buttons or voice) and are not stored in the map or the page. The page does hold the file path and group values (for logs, masked message patterns): ask before publishing it. Not yet tried on a headset.
 - Graph maps (`map_graph`, `map3d.cli graph`): nodes and edges or the imports between source files, clustered in 3D, up to 20 000 nodes. Desktop and VR page with selection of neighbours and search. Not yet tried on a headset.
 - `pico-wifi/`: a standalone PICO 4 Ultra app that maps the connected network's signal in the room as you walk.
+- NFC events in `pico-wifi/`: the new phone app `nfc-phone/` reads or writes a tag and the headset shows it in the room. Not yet tried on a headset or with real tags.
 - Live Wi-Fi layer (`/<token>/wifi`, `map3d.cli wifi`): RSSI per access point and through-wall motion from RSSI variance, read by the PICO 4 Ultra's own radio over adb. No CSI yet: sparetools-wifi-sensing has no CSI collector.
 - Builders for folder trees (`map_directory`), GitHub accounts (`map_github`), already categorised items and
   streams (`map_items`, `map_categories`, append mode) and mcp-prompts libraries (`map_prompts`).

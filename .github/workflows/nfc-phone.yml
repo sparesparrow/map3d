@@ -1,0 +1,38 @@
+name: nfc-phone
+
+# Unit tests, lint and a debug APK of the phone app that sends NFC events to pico-wifi.
+
+on:
+  push:
+    branches: [main]
+    paths: [nfc-phone/**, .github/workflows/nfc-phone.yml]
+  pull_request:
+    paths: [nfc-phone/**, .github/workflows/nfc-phone.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nfc-phone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: nfc-phone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: "17"}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: "8.14.3"}
+      - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfc-do-bryli-debug-apk
+          path: nfc-phone/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
