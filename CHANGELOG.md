@@ -30,6 +30,7 @@ First release. Not yet tagged: the release checklist below must pass first.
   `artifact` = `none|2d|3d|both` writes an artifact-ready copy to publish on claude.ai.
 
 ### Server
+- `map_send` names only addresses the server listens on: with `MAP3D_BIND` set to loopback or one address it no longer lists the others.
 - `map_send` opens the map in a PICO headset's browser as well as in Quest Browser; a headset is told apart by its maker, so a Pixel 7 (codename `panther`, like the Quest 3S) is no longer taken for one. Not yet tried on a headset.
 - Headset inbox over adb (:8793) and LAN https (:8792, secret path).
 - Image proxy, previews and screenshots only for URLs stored in the map; private, loopback and link-local
@@ -41,11 +42,12 @@ First release. Not yet tagged: the release checklist below must pass first.
        reader card scrolling and grip, listen with A, picks, microphone for voice questions.
 2. [ ] Fix whatever step 1 finds; add a test for each fix.
 3. [x] `mcp/.venv/bin/python -m pytest -q tests` green.
-4. [ ] Run the skill evals in `skill/map3d/evals/` (`run.sh`, five cases with the new `prompt-map-and-picks`).
-       Passed: `prompt-map-and-picks`, `small-list-prefers-table`, `thoughts-dictated-czech`.
-       Left: `github-repos-by-subject` and `issue-stream-append`. They need your `gh` sign-in, which the eval
-       sandbox hides, so give their prompts to a normal Claude session and check the graders by hand.
-5. [ ] Reconnect the `map3d` MCP server and build `prompts-subject` and `prompts-profile` through the new tools.
+4. [x] Run the skill evals in `skill/map3d/evals/` (`run.sh`, five cases with the new `prompt-map-and-picks`).
+       All graders passed. `github-repos-by-subject` and `issue-stream-append` need your `gh` sign-in, which the eval
+       sandbox hides, so their prompts ran outside `run.sh` and the graders were checked by hand; the second one used
+       the command line instead of the MCP tools.
+5. [ ] Register the `map3d` MCP server on your computer (README, Install) and check that it connects. `prompts-subject`
+       and `prompts-profile` were already built through the MCP tools, from a server started in the cloud.
 6. [x] Add install notes to the README: requirements (Python 3, tested on 3.13.5; `mcp` package, `gh`, Chromium for
        screenshots, optional Pillow), MCP registration, skill symlink.
 7. [x] Add a LICENSE (MIT).

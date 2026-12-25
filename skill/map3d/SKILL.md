@@ -43,7 +43,7 @@ say in one sentence of the answer that a list or table is clearer for so few ite
 | `map_list()` | stored maps | |
 
 Every tool returns `html` (the page path), `json` and stats. Maps live in
-`~/.local/share/map3d/{maps,html}/`. Without the MCP server, use the CLI in `/root/map3d`; it has the
+`~/.local/share/map3d/{maps,html}/`. Without the MCP server, use the CLI in the map3d checkout (`/root/map3d` in the examples; this skill's folder is usually a link into it); it has the
 same builders and prints the same result:
 `cd /root/map3d && python3 -m map3d.cli dir|github|items|table|categories|list …` (see `map3d/cli.py`), and
 `python3 -m map3d.serve send NAME|start|stop|status` for delivery.
@@ -106,7 +106,8 @@ paragraph, a notes file, a doc) and:
    correct the sorting.
 
 ### A stream (issues, messages, posts, feed, clipboard)
-1. Read a batch (e.g. `gh issue list --json …`, a chat export, an RSS feed, a cliphist query).
+1. Read a batch (e.g. `gh issue list --limit 200 --json number,title,labels,url --jq …`, whose default limit is
+   only 30, a chat export, an RSS feed, a cliphist query).
 2. If the map exists, call `map_categories(name)` first and **reuse its group names**. New groups only
    for genuinely new subjects; otherwise the map fragments into near-duplicates.
 3. Give each item a stable `id` (issue number, message id, URL) so a re-run replaces instead of
@@ -159,7 +160,7 @@ The user wants every map in the headset without having to ask. After a map is bu
   context, so VR and the microphone work)
 - otherwise returns network URLs (`https://<phone IP>:8792/<secret>/…` on the hotspot, Wi-Fi or Tailscale)
 
-Show the user what `map_send` returned:
+Give the user the page path (`html`) and what `map_send` returned:
 - **Reached over adb:** "Open in the headset."
 - **Not reached:** give the **inbox** URL once. The user opens it in the headset browser, accepts the
   self-signed certificate warning once and bookmarks it. From then on, every map you send opens there

@@ -26,7 +26,7 @@ rm -rf "$tmp/evals/results"
 echo '{"name": "map3d", "version": "0.1.0"}' > "$tmp/.claude-plugin/plugin.json"
 cat > "$tmp/.mcp.json" <<JSON
 {"mcpServers": {"map3d": {"command": "$root/mcp/.venv/bin/python", "args": ["$root/mcp/server.py"],
-  "env": {"MAP3D_HTTP_PORT": "$port", "MAP3D_HTTPS_PORT": "$((port + 1))", "MAP3D_BIND": "127.0.0.1", "MAP3D_CLAUDE": "true"}}}}
+  "env": {"MAP3D_HTTP_PORT": "$port", "MAP3D_HTTPS_PORT": "$((port + 1))", "MAP3D_CLAUDE": "true"}}}}
 JSON
 claude plugin eval "$tmp" --case "$case_glob" --runs 1 --ablation none --trust-plugin --scaffold --mocks off --no-publish \
   --allow-tools Write Edit Bash 'mcp__plugin_map3d_map3d__*' --output-dir "$evals/results/$(date +%Y%m%d-%H%M%S)-$port" "$@"
