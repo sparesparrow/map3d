@@ -289,3 +289,12 @@ def test_default_http_port_leaves_8791_to_android_assistant():
     out = subprocess.run([sys.executable, "-c", "from map3d import serve; print(serve.HTTP_PORT, serve.HTTPS_PORT)"],
                          env=env, cwd=core.ROOT, capture_output=True, text=True, check=True).stdout.split()
     assert out == ["8793", "8792"]
+
+
+@pytest.mark.parametrize("bind,ips", [("0.0.0.0", ["10.0.0.5", "100.64.0.2"]), ("127.0.0.1", []), ("localhost", []), ("10.0.0.5", ["10.0.0.5"])])
+def test_urls_only_name_addresses_the_server_listens_on(monkeypatch, tmp_path, bind, ips):
+    monkeypatch.setattr(core, "STORE", tmp_path)
+    monkeypatch.setattr(serve, "BIND", bind)
+    monkeypatch.setattr(serve, "lan_ips", lambda: ["10.0.0.5", "100.64.0.2"])
+    u = serve.urls("m")
+    assert [x.split("/")[2].split(":")[0] for x in u["network"]] == ips and len(u["inbox"]) == len(ips)

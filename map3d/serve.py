@@ -1000,12 +1000,19 @@ def _pid() -> int | None:
         return None
 
 
+def served_ips() -> list[str]:
+    """The LAN addresses the https server really answers on: MAP3D_BIND can narrow them to one, or to none."""
+    if BIND in ("", "0.0.0.0"):
+        return lan_ips()
+    return [] if BIND == "localhost" or BIND.startswith("127.") else [BIND]
+
+
 def urls(name: str | None = None) -> dict:
     t = token()
     tail = f"m/{name}" if name else ""
     return {"adb_localhost": f"http://localhost:{HTTP_PORT}/{t}/{tail}",
-            "network": [f"https://{ip}:{HTTPS_PORT}/{t}/{tail}" for ip in lan_ips()],
-            "inbox": [f"https://{ip}:{HTTPS_PORT}/{t}/" for ip in lan_ips()]}
+            "network": [f"https://{ip}:{HTTPS_PORT}/{t}/{tail}" for ip in served_ips()],
+            "inbox": [f"https://{ip}:{HTTPS_PORT}/{t}/" for ip in served_ips()]}
 
 
 def start() -> dict:
