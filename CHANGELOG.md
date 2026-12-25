@@ -31,7 +31,7 @@ First release. Not yet tagged: the release checklist below must pass first.
 
 ### Server
 - `map_send` opens the map in a PICO headset's browser as well as in Quest Browser; a headset is told apart by its maker, so a Pixel 7 (codename `panther`, like the Quest 3S) is no longer taken for one. Not yet tried on a headset.
-- Headset inbox over adb (:8791) and LAN https (:8792, secret path).
+- Headset inbox over adb (:8793) and LAN https (:8792, secret path).
 - Image proxy, previews and screenshots only for URLs stored in the map; private, loopback and link-local
   addresses blocked, also after redirects; disk cache for remote images.
 

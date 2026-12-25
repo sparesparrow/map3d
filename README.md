@@ -12,7 +12,7 @@ repositories, thoughts and notes, streams of issues or messages.
 - `map3d/core.py`: builders (`build_directory`, `build_github`, `build_items`, `build_prompts` for an mcp-prompts library), validation, storage, rendering, selection, settings. Stdlib only.
 - `map3d/table.py`: large CSV, JSON-lines and log files (`map_table`, `map3d.cli table`): the map holds groups and counts, `GET api/rows` reads a group's rows from the file when it is opened. Rows are not stored in the map or the page; the file path and the group values (for logs, masked message patterns) are, so ask before publishing it.
 - `map3d/cli.py`: `python3 -m map3d.cli dir|github|items|graph|table|prompts|selection|config|categories|list`.
-- `map3d/serve.py`: local server for the headset (adb localhost :8791, LAN https :8792 under a secret path), inbox that opens newly sent maps, voice API (TTS, STT, quick commands, warm `claude -p`), image proxy, page previews and screenshots, selection API, table rows API, `/m2d/NAME` 2D pages.
+- `map3d/serve.py`: local server for the headset (adb localhost :8793, LAN https :8792 under a secret path), inbox that opens newly sent maps, voice API (TTS, STT, quick commands, warm `claude -p`), image proxy, page previews and screenshots, selection API, table rows API, `/m2d/NAME` 2D pages.
 - `mcp/server.py`: MCP server `map3d` (tools `map_directory`, `map_github`, `map_items`, `map_graph`, `map_table`, `map_prompts`, `map_categories`, `map_selection`, `map_config`, `map_send`, `map_list`).
   Registered with `claude mcp add --scope user map3d -- /root/map3d/mcp/.venv/bin/python /root/map3d/mcp/server.py`.
 - `skill/map3d/`: the Claude Code skill (symlinked from `~/.claude/skills/map3d`).

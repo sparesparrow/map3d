@@ -6,7 +6,7 @@
   python3 -m map3d.serve run                      foreground (what `start` launches)
 
 Two listeners, both under a secret path /<token>/:
-  http://127.0.0.1:8791   for the Quest over `adb reverse` (localhost is a secure context: WebXR + mic work)
+  http://127.0.0.1:8793   for the Quest over `adb reverse` (localhost is a secure context: WebXR + mic work)
   https://0.0.0.0:8792    for the Quest on the same Wi-Fi/hotspot or Tailscale (self-signed certificate:
                           accept the warning once in Quest Browser; https makes WebXR and the mic work)
 Pages:  /<token>/  inbox: lists the maps and jumps to each newly sent one by itself (bookmark it once)
@@ -57,7 +57,7 @@ import urllib.request
 
 from . import core, table, wifi
 
-HTTP_PORT = int(os.environ.get("MAP3D_HTTP_PORT", 8791))
+HTTP_PORT = int(os.environ.get("MAP3D_HTTP_PORT", 8793))
 HTTPS_PORT = int(os.environ.get("MAP3D_HTTPS_PORT", 8792))
 BIND = os.environ.get("MAP3D_BIND", "0.0.0.0")
 ELEVEN = os.environ.get("MAP3D_ELEVEN", "/root/voice-assistant/eleven.py")

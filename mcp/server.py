@@ -197,7 +197,7 @@ def map_categories(name: str, examples: int = 3) -> str:
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True))
 def map_send(name: str, push_to_quest: bool = True) -> str:
     """Put a stored map in front of the user's VR headset (Meta Quest or PICO). Starts the local map server if needed (http on
-    localhost:8791 for adb, https on the LAN/hotspot/Tailscale on :8792, under a secret path), marks the map
+    localhost:8793 for adb, https on the LAN/hotspot/Tailscale on :8792, under a secret path), marks the map
     as the newest one, and opens it in the browser of each headset connected over adb. A headset that has the
     map3d inbox page open switches to the new map by itself. Served pages have voice: the selection is read
     aloud and the user can ask questions or give commands by holding B/Y (or 🎤 on a desktop).

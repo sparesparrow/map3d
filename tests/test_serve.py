@@ -1,4 +1,4 @@
-import json, threading, urllib.parse, urllib.request, urllib.error
+import json, os, subprocess, sys, threading, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer
 import pytest
 from map3d import core, graph, serve, table
@@ -281,3 +281,11 @@ def test_rows_dropped_connection_gets_no_second_response(tmp_path):
 def test_voice_open_of_a_lazy_group_asks_the_page_to_open_it(tmp_path):
     _, nid = saved_table(tmp_path)
     assert serve.command("otevři ok", "t", [], None)["action"] == {"type": "goto", "path": [nid], "open": True}
+
+
+def test_default_http_port_leaves_8791_to_android_assistant():
+    # android-assistant's mcp/remote.py listens on 127.0.0.1:8791 on the same phone
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MAP3D_")}
+    out = subprocess.run([sys.executable, "-c", "from map3d import serve; print(serve.HTTP_PORT, serve.HTTPS_PORT)"],
+                         env=env, cwd=core.ROOT, capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["8793", "8792"]

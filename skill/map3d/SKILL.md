@@ -155,7 +155,7 @@ The user wants every map in the headset without having to ask. After a map is bu
 **`map_send(name)`** by default. It:
 - starts the local map server if needed
 - marks the map as the newest one
-- opens it in the headset's browser when a Quest or a PICO is on adb (`adb reverse` to `http://localhost:8791/…`, a secure
+- opens it in the headset's browser when a Quest or a PICO is on adb (`adb reverse` to `http://localhost:8793/…`, a secure
   context, so VR and the microphone work)
 - otherwise returns network URLs (`https://<phone IP>:8792/<secret>/…` on the hotspot, Wi-Fi or Tailscale)
 
